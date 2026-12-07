@@ -94,15 +94,17 @@ output=$(
   (
     platform=Linux mode=multi systemd=1 user_prefix=nixbld user_count=32
     first_uid=30001 group_gid=30000 first_uid_option='' group_gid_option=''
+    # Each pattern opens with '(': macOS Bash 3.2 cannot parse a case
+    # inside $(...) whose patterns end in an unmatched ')'.
     getent() {
       case "$1:$2" in
-        group:nixbld) printf 'nixbld:x:30500:\n' ;;
-        passwd:nixbld1) printf 'nixbld1:x:31001:30500::/var/empty:/sbin/nologin\n' ;;
-        passwd:nixbld2) printf 'nixbld2:x:31002:30500::/var/empty:/sbin/nologin\n' ;;
-        group:30500) printf 'nixbld:x:30500:\n' ;;
-        passwd:31001) printf 'nixbld1:x:31001:30500::/var/empty:/sbin/nologin\n' ;;
-        passwd:31002) printf 'nixbld2:x:31002:30500::/var/empty:/sbin/nologin\n' ;;
-        *) return 2 ;;
+        (group:nixbld) printf 'nixbld:x:30500:\n' ;;
+        (passwd:nixbld1) printf 'nixbld1:x:31001:30500::/var/empty:/sbin/nologin\n' ;;
+        (passwd:nixbld2) printf 'nixbld2:x:31002:30500::/var/empty:/sbin/nologin\n' ;;
+        (group:30500) printf 'nixbld:x:30500:\n' ;;
+        (passwd:31001) printf 'nixbld1:x:31001:30500::/var/empty:/sbin/nologin\n' ;;
+        (passwd:31002) printf 'nixbld2:x:31002:30500::/var/empty:/sbin/nologin\n' ;;
+        (*) return 2 ;;
       esac
     }
     adopt_existing_accounts
@@ -144,11 +146,12 @@ status=0
 output=$(
   (
     platform=Linux user_prefix=nixbld user_count=32 first_uid_option='' group_gid_option=''
+    # '(' before each pattern, for Bash 3.2 as above.
     account_id() {
       case "$1:$2" in
-        passwd:nixbld1) printf '31001\n' ;;
-        passwd:nixbld2) printf '31005\n' ;;
-        *) return 1 ;;
+        (passwd:nixbld1) printf '31001\n' ;;
+        (passwd:nixbld2) printf '31005\n' ;;
+        (*) return 1 ;;
       esac
     }
     adopt_existing_accounts
