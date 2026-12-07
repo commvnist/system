@@ -7,10 +7,16 @@ usage() {
 Usage: bootstrap/home.sh doctor|check|switch|status|rollback
 
   doctor    Inspect this host without downloading or changing anything.
-  check     Build the pinned configuration and preview file conflicts.
-  switch    Check, then activate through the pinned Home Manager command.
+  check     Build the pinned configuration and preview what switch would do.
+  switch    Check, move files in the way aside, then activate through the
+            pinned Home Manager command. Does nothing when the built
+            configuration is already active and every managed file is present.
   status    Show the active Home Manager generations, if any.
   rollback  Activate the previous Home Manager generation.
+
+A file in the way of a managed one is moved to <path>.pre-system (or
+<path>.pre-system.N when that exists) and logged in
+${XDG_STATE_HOME:-~/.local/state}/system/backups.log.
 EOF
 }
 
@@ -51,6 +57,9 @@ else
 fi
 [[ "$home_uid" == "$(id -u)" ]] ||
   fail "HOME is owned by UID $home_uid but the current UID is $(id -u); use the intended user's shell"
+
+# Links into a Home Manager generation's files; anything else is foreign.
+hm_files_pattern='/nix/store/*-home-manager-files/*'
 
 require_lock() {
   [[ -f "$repo_root/flake.lock" ]] ||
@@ -142,7 +151,15 @@ build_activation() {
     fail "build did not produce a valid activation package: $activation"
 }
 
+# preview_targets sorts every managed path into one of these:
+#   conflicts  - cannot be fixed by moving one file (a parent path is in the
+#                way); switch refuses.
+#   in_the_way - an existing file, directory or foreign link at the path;
+#                switch moves it aside first. Entries are "path<TAB>reason".
+#   pending    - count of paths switch would create or repair.
 conflicts=()
+in_the_way=()
+pending=0
 add_conflict() {
   local entry
   if ((${#conflicts[@]} > 0)); then
@@ -174,6 +191,8 @@ check_parent_paths() {
 preview_targets() {
   local files=$activation/home-files source relative target link count=0 entry shown=0
   conflicts=()
+  in_the_way=()
+  pending=0
   find -H "$files" \( -type f -o -type l \) -print0 >/dev/null ||
     fail "could not read generated home files: $files"
   # Home Manager writes one link for each generated leaf. Follow only the
@@ -185,20 +204,24 @@ preview_targets() {
     check_parent_paths "$relative" || continue
     if [[ -L "$target" ]]; then
       link=$(readlink "$target")
+      # shellcheck disable=SC2254 # the pattern is a glob on purpose
       case "$link" in
-        /nix/store/*-home-manager-files/*)
-          [[ -e "$target" ]] || add_conflict "$target (broken Home Manager link)"
+        $hm_files_pattern)
+          # Home Manager replaces its own links; a broken one only needs a switch.
+          if [[ ! -e "$target" ]]; then pending=$((pending + 1)); fi
           ;;
-        *) add_conflict "$target (managed by another source: $link)" ;;
+        *) in_the_way+=("$target"$'\t'"managed by another source: $link") ;;
       esac
     elif [[ -e "$target" ]]; then
       if [[ -d "$source" || -d "$target" ]]; then
-        add_conflict "$target (existing directory or file has a different type)"
+        in_the_way+=("$target"$'\t'"existing directory or file has a different type")
       elif cmp -s "$source" "$target"; then
-        add_conflict "$target (existing file matches but is not managed by Home Manager)"
+        in_the_way+=("$target"$'\t'"existing file matches but is not managed by Home Manager")
       else
-        add_conflict "$target (existing file differs)"
+        in_the_way+=("$target"$'\t'"existing file differs")
       fi
+    else
+      pending=$((pending + 1))
     fi
   done < <(find -H "$files" \( -type f -o -type l \) -print0)
 
@@ -209,9 +232,97 @@ preview_targets() {
       shown=$((shown + 1))
     done
     if ((shown > 20)); then printf '  ... and %s more\n' "$((shown - 20))" >&2; fi
-    fail 'move or unlink conflicting files, then run check again'
+    fail 'these parent paths are in the way and are not moved automatically; move them, then run check again'
   fi
-  printf 'Build and file preview succeeded: %s managed files, no conflicts\n' "$count"
+  if ((${#in_the_way[@]} > 0)); then
+    printf 'Switch will move %s existing path(s) aside (to <path>.pre-system):\n' "${#in_the_way[@]}"
+    for entry in "${in_the_way[@]}"; do
+      printf '  %s (%s)\n' "${entry%%$'\t'*}" "${entry#*$'\t'}"
+    done
+  fi
+  printf 'Build and file preview succeeded: %s managed files\n' "$count"
+}
+
+# Resolve a profile link to the generation it activates (empty if none).
+active_generation() {
+  local profile
+  profile=$(profile_path)
+  [[ -n "$profile" && -d "$profile" ]] || return 0
+  (cd -P "$profile" && pwd)
+}
+
+# True when switching would change nothing: the built generation is the
+# active one and every managed path is already in place.
+already_active() {
+  local built active
+  ((${#in_the_way[@]} == 0 && pending == 0)) || return 1
+  active=$(active_generation)
+  built=$(cd -P "$activation" && pwd)
+  [[ -n "$active" && "$active" == "$built" ]]
+}
+
+# Print the result line install.sh reads; keep these three forms stable.
+print_result() {
+  if already_active; then
+    printf 'Result: already active\n'
+  elif ((${#in_the_way[@]} > 0)); then
+    printf 'Result: will activate and move %s path(s) aside\n' "${#in_the_way[@]}"
+  else
+    printf 'Result: will activate\n'
+  fi
+}
+
+# Moved paths, newest last, as "original<TAB>backup", for restore_moved.
+moved=()
+
+# Move each path in the way to an unused <path>.pre-system[.N] name, log it,
+# and remember it so a failed activation can put it back.
+move_aside() {
+  local entry target backup n log_dir log_file
+  ((${#in_the_way[@]} > 0)) || return 0
+  log_dir=${XDG_STATE_HOME:-$HOME/.local/state}/system
+  log_file=$log_dir/backups.log
+  mkdir -p "$log_dir" || fail "could not create $log_dir for the backup log"
+  for entry in "${in_the_way[@]}"; do
+    target=${entry%%$'\t'*}
+    backup=$target.pre-system
+    n=1
+    while [[ -e "$backup" || -L "$backup" ]]; do
+      backup=$target.pre-system.$n
+      n=$((n + 1))
+    done
+    if ! mv "$target" "$backup"; then
+      restore_moved
+      fail "could not move $target to $backup; nothing was activated and earlier moves were undone"
+    fi
+    moved+=("$target"$'\t'"$backup")
+    printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$target" "$backup" >> "$log_file" ||
+      printf 'Warning: could not log the move of %s to %s in %s\n' "$target" "$backup" "$log_file" >&2
+    printf 'Moved aside: %s -> %s\n' "$target" "$backup"
+  done
+}
+
+# Put moved paths back after a failed activation, newest first. Sets
+# not_restored to the number left at their backup names.
+not_restored=0
+restore_moved() {
+  local i entry target backup
+  not_restored=0
+  for ((i=${#moved[@]}-1; i>=0; i--)); do
+    entry=${moved[i]}
+    target=${entry%%$'\t'*}
+    backup=${entry#*$'\t'}
+    if [[ -e "$target" || -L "$target" ]]; then
+      printf 'Warning: %s exists again; left %s where it is\n' "$target" "$backup" >&2
+      not_restored=$((not_restored + 1))
+    elif mv "$backup" "$target"; then
+      printf 'Restored: %s\n' "$target" >&2
+    else
+      printf 'Warning: could not restore %s from %s\n' "$target" "$backup" >&2
+      not_restored=$((not_restored + 1))
+    fi
+  done
+  moved=()
 }
 
 find_home_manager() {
@@ -251,14 +362,31 @@ case "$action" in
   check)
     build_activation
     preview_targets
+    print_result
     ;;
   switch)
     build_activation
     preview_targets
+    if already_active; then
+      printf 'Already active: %s\n' "$activation"
+      record_checkout
+      exit 0
+    fi
     build_pinned_home_manager
+    # An interrupt after a move still puts the moved paths back.
+    trap 'restore_moved; exit 130' INT
+    trap 'restore_moved; exit 143' TERM
+    move_aside
     printf 'Activating through pinned Home Manager\n'
-    "$hm_bin" --extra-experimental-features 'nix-command flakes' \
-      --no-update-lock-file --impure --flake "path:$repo_root#$system" switch
+    if ! "$hm_bin" --extra-experimental-features 'nix-command flakes' \
+      --no-update-lock-file --impure --flake "path:$repo_root#$system" switch; then
+      restore_moved
+      if ((not_restored > 0)); then
+        fail "Home Manager activation failed (see the errors above); $not_restored moved path(s) stay at their backup names (listed above)"
+      fi
+      fail 'Home Manager activation failed (see the errors above); moved paths were put back'
+    fi
+    trap - INT TERM
     record_checkout
     ;;
   status)

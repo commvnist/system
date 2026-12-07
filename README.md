@@ -86,14 +86,17 @@ Run `gh auth login` if you use GitHub CLI. Keep credentials out of this repo.
 
 `doctor` reports the selected user, home, platform, Nix version, and missing or
 broken files from the active Home Manager generation without downloading
-anything. `check` builds the pinned configuration and previews managed-file
-conflicts without changing your home. Existing
-unmanaged files must be moved even when their contents match, so Home Manager
-can own their paths. `switch` activates through the pinned Home Manager
-command. It leaves conflicting
-unmanaged files alone and tells you which paths to inspect. To see or restore
-Home Manager generations, run `bash bootstrap/home.sh status` or
-`bash bootstrap/home.sh rollback`. A rollback needs a previous generation.
+anything. `check` builds the pinned configuration and lists the paths `switch`
+would move aside, without changing your home; it ends with one `Result:` line
+(`already active`, `will activate`, or `will activate and move N path(s)
+aside`). `switch` moves those paths to `<path>.pre-system` and activates
+through the pinned Home Manager command; existing unmanaged files are moved
+even when their contents match, so Home Manager can own their paths. A parent
+directory in the way (for example a symlinked `~/.config`) is never moved:
+`check` and `switch` stop and name it. To see or restore Home Manager
+generations, run `bash bootstrap/home.sh status` or
+`bash bootstrap/home.sh rollback`. A rollback needs a
+previous generation and does not move backed-up files back.
 
 If you used this repository's former Stow setup, run
 `stow -D --target="$HOME" --no-folding zsh starship tmux` once before
