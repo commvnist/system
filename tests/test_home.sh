@@ -132,6 +132,8 @@ run_home switch
 assert_status "$status" 0 "$output"
 assert_contains "$output" 'Activating through pinned Home Manager'
 assert_contains "$(cat "$test_dir/hm.log")" "--flake path:$repo_root#aarch64-darwin switch"
+[[ "$(cat "$test_home/.config/system/checkout")" == "$repo_root" ]] ||
+  { printf 'switch did not record the checkout for pkg\n' >&2; exit 1; }
 ln -s "$hm_path/bin/home-manager" "$mock_bin/home-manager"
 
 run_home status

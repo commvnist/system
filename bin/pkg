@@ -1,0 +1,300 @@
+#!/usr/bin/env bash
+# Search for, try, add and remove Nix packages in this repository's pinned
+# configuration. Home Manager installs this file as ~/.local/bin/pkg; it acts
+# on the checkout recorded by the last `bootstrap/home.sh switch`.
+# Bash 3.2 compatible for the Bash shipped with macOS.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: pkg <command> [arguments]
+
+  search <term>...      Search the pinned nixpkgs. The first search builds an
+                        index and takes about a minute; later ones are fast.
+  try <name> [cmd...]   Run cmd (default: your shell) with a package available,
+                        without installing it.
+  add <name>...         Add packages to nix/packages.nix and switch.
+  remove <name>...      Remove packages from nix/packages.nix and switch.
+  list                  List the packages in nix/packages.nix.
+
+Names are nixpkgs attribute names, as `pkg search` prints them, for example
+ripgrep. `add` checks that each package installs
+on every supported system first, and restores nix/packages.nix if the switch
+fails. Commit nix/packages.nix to keep a change on your other machines.
+
+The checkout comes from SYSTEM_CHECKOUT, else from the path recorded in
+${XDG_CONFIG_HOME:-~/.config}/system/checkout by bootstrap/home.sh switch.
+EOF
+}
+
+die() { printf 'pkg: %s\n' "$*" >&2; exit 1; }
+
+# --- Checkout --------------------------------------------------------------
+
+find_checkout() {
+  local record=${XDG_CONFIG_HOME:-$HOME/.config}/system/checkout
+  if [[ -n "${SYSTEM_CHECKOUT:-}" ]]; then
+    checkout=$SYSTEM_CHECKOUT
+  elif [[ -r "$record" ]]; then
+    IFS= read -r checkout < "$record" || die "could not read $record"
+  else
+    die "no checkout recorded in $record; run ./install.sh from the repository, or set SYSTEM_CHECKOUT"
+  fi
+  [[ -f "$checkout/flake.nix" && -f "$checkout/nix/packages.nix" && -f "$checkout/bootstrap/lib.sh" ]] ||
+    die "$checkout is not a system checkout (no flake.nix or nix/packages.nix); set SYSTEM_CHECKOUT or switch from the right checkout"
+  packages_file=$checkout/nix/packages.nix
+  flake_ref=path:$checkout
+  # Reuse the bootstrap scripts' Nix lookup (find_nix, fail).
+  # shellcheck source=bootstrap/lib.sh
+  source "$checkout/bootstrap/lib.sh"
+}
+
+# --- Package list ----------------------------------------------------------
+# nix/packages.nix is a Nix list kept in one canonical form so this script can
+# rewrite it without a Nix parser: optional comment lines, "[", one quoted
+# name per line, "]". Anything else is refused with its line number rather
+# than guessed at.
+
+name_pattern='^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*$'
+
+valid_name() { [[ "$1" =~ $name_pattern ]]; }
+
+check_names() {
+  local name
+  for name in "$@"; do
+    valid_name "$name" ||
+      die "not a nixpkgs attribute name: '$name' (use the name pkg search prints, such as ripgrep)"
+  done
+}
+
+# Sets header (the comment lines before "[") and packages (one name per line).
+read_packages() {
+  local line trimmed number=0 state=header name
+  header=
+  packages=
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    number=$((number + 1))
+    trimmed=${line#"${line%%[![:space:]]*}"}
+    trimmed=${trimmed%"${trimmed##*[![:space:]]}"}
+    case "$state:$trimmed" in
+      header:'#'*|header:) header+="$line"$'\n' ;;
+      header:'[') state=list ;;
+      list:']') state=closed ;;
+      list:'"'*'"')
+        name=${trimmed#\"}
+        name=${name%\"}
+        valid_name "$name" || die "$packages_file:$number: not a package name: $trimmed"
+        packages+="$name"$'\n'
+        ;;
+      closed:) ;;
+      *) die "$packages_file:$number: unexpected line for the format pkg rewrites: $line" ;;
+    esac
+  done < "$packages_file"
+  [[ "$state" == closed ]] || die "$packages_file: the list must open with [ and close with ]"
+}
+
+has_package() { [[ $'\n'"$packages" == *$'\n'"$1"$'\n'* ]]; }
+
+# Write the list atomically: a reader sees the old file or the new one.
+write_packages() {
+  local list=$1 temporary name
+  temporary=$(mktemp "$packages_file.XXXXXX") || die "could not create a temporary file next to $packages_file"
+  {
+    printf '%s' "$header"
+    printf '[\n'
+    while IFS= read -r name; do
+      [[ -n "$name" ]] && printf '  "%s"\n' "$name"
+    done < <(printf '%s' "$list" | LC_ALL=C sort -u)
+    printf ']\n'
+  } > "$temporary" || { rm -f "$temporary"; die "could not write $temporary"; }
+  mv -f "$temporary" "$packages_file" || { rm -f "$temporary"; die "could not replace $packages_file"; }
+}
+
+# --- Lock ------------------------------------------------------------------
+# One pkg change at a time: two concurrent runs would each rewrite the list
+# from what they read and race on the Home Manager switch. The lock is a
+# symlink whose target is the holder's pid: `ln -s` creates it atomically with
+# the pid already in it, so there is no moment when the lock exists without
+# an owner. A lock whose process is gone is replaced, by one process at a
+# time: replacing happens only while holding a guard directory (mkdir is
+# atomic), and the owner is read again inside it.
+
+lock=
+release_lock() {
+  if [[ -n "$lock" && "$(readlink "$lock" 2>/dev/null || true)" == "$$" ]]; then
+    rm -f "$lock"
+  fi
+}
+
+take_lock() {
+  local state=${XDG_STATE_HOME:-$HOME/.local/state}/system path owner guard
+  mkdir -p "$state" || die "could not create $state"
+  path=$state/pkg.lock
+  if [[ -e "$path" && ! -L "$path" ]]; then
+    die "$path is not a pkg lock; remove it and try again"
+  fi
+  if ln -s "$$" "$path" 2>/dev/null; then
+    lock=$path
+    return 0
+  fi
+  owner=$(readlink "$path" 2>/dev/null || true)
+  if [[ -n "$owner" ]] && kill -0 "$owner" 2>/dev/null; then
+    die "another pkg change is running (process $owner); wait for it to finish"
+  fi
+  guard=$path.takeover
+  mkdir "$guard" 2>/dev/null ||
+    die "another pkg change is replacing a stale lock; try again (if this persists, remove $guard)"
+  if [[ "$(readlink "$path" 2>/dev/null || true)" == "$owner" ]]; then
+    rm -f "$path"
+  fi
+  if ln -s "$$" "$path" 2>/dev/null; then
+    lock=$path
+    rmdir "$guard"
+    return 0
+  fi
+  rmdir "$guard"
+  die "another pkg change took the lock; wait for it to finish"
+}
+
+# --- Change and switch -----------------------------------------------------
+
+saved_packages=
+restore_needed=0
+
+restore_packages() {
+  if ((restore_needed)); then
+    printf '%s' "$saved_packages" > "$packages_file" &&
+      printf 'pkg: restored %s. If the switch had already finished, the active generation may differ from it; run bootstrap/home.sh switch to match.\n' "$packages_file" >&2
+  fi
+}
+
+on_exit() {
+  restore_packages
+  release_lock
+}
+
+# Write the new list, then activate it; restore the old file on any failure
+# or interruption so the checkout never holds a list that did not switch.
+apply_and_switch() {
+  local list=$1
+  saved_packages=$(cat "$packages_file"; printf x)
+  saved_packages=${saved_packages%x}
+  restore_needed=1
+  write_packages "$list"
+  if ! bash "$checkout/bootstrap/home.sh" switch; then
+    die "switch failed; the package list was left as it was (see the errors above)"
+  fi
+  restore_needed=0
+}
+
+# Print "name<TAB>system<TAB>status" for each name not installable everywhere.
+unavailable() {
+  local result
+  printf 'Checking %s on every supported system\n' "$*" >&2
+  result=$(PKG_STATUS_FLAKE=$flake_ref PKG_STATUS_NAMES="$*" \
+    "$nix_bin" eval --json --impure --file "$checkout/nix/package-status.nix") ||
+    die 'could not evaluate nix/package-status.nix (see the Nix error above)'
+  printf '%s' "$result" | jq -r '
+    to_entries[] | .key as $name | .value | to_entries[]
+    | select(.value != "ok") | [$name, .key, .value] | @tsv'
+}
+
+cmd_add() {
+  local name new problems
+  (($#)) || die 'add needs at least one package name'
+  check_names "$@"
+  take_lock
+  read_packages
+  new=
+  for name in "$@"; do
+    if has_package "$name"; then
+      printf 'Already in the list: %s\n' "$name"
+    else
+      new+="$name"$'\n'
+    fi
+  done
+  [[ -n "$new" ]] || return 0
+  find_nix
+  # shellcheck disable=SC2086 # names are validated words
+  problems=$(unavailable $new)
+  if [[ -n "$problems" ]]; then
+    printf 'Not added; these cannot be installed on every supported system:\n' >&2
+    printf '%s\n' "$problems" | while IFS=$'\t' read -r name system status; do
+      printf '  %s on %s: %s\n' "$name" "$system" "$status" >&2
+    done
+    die 'nothing changed. Use pkg search for the right name; add a Linux-only package to nix/home.nix by hand'
+  fi
+  apply_and_switch "$packages$new"
+  printf 'Added: %s\n' "$(printf '%s' "$new" | tr '\n' ' ')"
+  printf 'Commit %s to keep this on your other machines.\n' "$packages_file"
+}
+
+cmd_remove() {
+  local name kept
+  (($#)) || die 'remove needs at least one package name'
+  check_names "$@"
+  take_lock
+  read_packages
+  for name in "$@"; do
+    has_package "$name" ||
+      die "not in $packages_file: $name (packages configured with programs.* live in nix/home.nix)"
+  done
+  kept=$(printf '%s' "$packages" | grep -Fvx -f <(printf '%s\n' "$@") || true)
+  apply_and_switch "$kept"$'\n'
+  printf 'Removed: %s\n' "$*"
+  printf 'Commit %s to keep this on your other machines.\n' "$packages_file"
+}
+
+cmd_list() {
+  (($# == 0)) || die 'list takes no arguments'
+  read_packages
+  printf '%s' "$packages"
+}
+
+cmd_search() {
+  local results
+  (($#)) || die 'search needs at least one term'
+  read_packages
+  find_nix
+  printf 'Searching the pinned nixpkgs for: %s\n' "$*" >&2
+  results=$("$nix_bin" search --quiet --json --inputs-from "$flake_ref" nixpkgs "$@") ||
+    die 'nix search failed (see the Nix error above)'
+  results=$(printf '%s' "$results" | jq -r '
+    to_entries[]
+    | [(.key | sub("^legacyPackages\\.[^.]+\\."; "")), .value.version, (.value.description // "")]
+    | @tsv')
+  [[ -n "$results" ]] || die "no packages match: $*"
+  printf '%s\n' "$results" | while IFS=$'\t' read -r name version description; do
+    if has_package "$name"; then
+      printf '%s (%s) [installed]\n' "$name" "$version"
+    else
+      printf '%s (%s)\n' "$name" "$version"
+    fi
+    [[ -z "$description" ]] || printf '    %s\n' "$description"
+  done
+}
+
+cmd_try() {
+  local name
+  (($#)) || die 'try needs a package name'
+  name=$1
+  shift
+  check_names "$name"
+  find_nix
+  if (($# == 0)); then set -- "${SHELL:-/bin/sh}"; fi
+  exec "$nix_bin" shell --inputs-from "$flake_ref" "nixpkgs#$name" --command "$@"
+}
+
+(($#)) || { usage >&2; exit 2; }
+command=$1
+shift
+case "$command" in
+  -h|--help|help) usage; exit 0 ;;
+  search|try|add|remove|list) ;;
+  *) printf 'pkg: unknown command: %s\n\n' "$command" >&2; usage >&2; exit 2 ;;
+esac
+find_checkout
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+"cmd_$command" "$@"

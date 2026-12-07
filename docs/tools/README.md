@@ -12,8 +12,39 @@ new Zsh session to load the Atuin and direnv hooks.
 | Git and GitHub | `git`, `delta`, `difft`, `gh`, `lazygit` |
 | Inspect and measure | `dust`, `btm` (bottom), `hyperfine`, `watchexec` |
 | Shell interaction | `atuin`, `gum`, `starship`, `tmux`, `sesh` |
+| Packages | `pkg` (search, try, add, remove, list) |
 | Projects and environments | `mise`, `direnv`, `nix-direnv` |
 | Repo checks | `shellcheck`, `shfmt`, `actionlint`, `python3` |
+
+## Packages
+
+`pkg` manages `nix/packages.nix`, the list of nixpkgs packages Home Manager
+installs on every supported system. It works on the checkout that the last
+`bootstrap/home.sh switch` (or `./install.sh`) ran from, recorded in
+`~/.config/system/checkout`; set `SYSTEM_CHECKOUT` to use another one.
+
+- `pkg search <term>...` searches the pinned nixpkgs, so every result is a
+  version `pkg add` would install. Terms are regular expressions; results
+  print the name to use with `add`, the version, and the description, with
+  `[installed]` on packages already in the list. The first search evaluates
+  all of nixpkgs (about a minute); Nix caches it until `flake.lock` changes.
+- `pkg try <name> [command...]` runs the command (default: your shell) with
+  the package from the pinned nixpkgs, without installing it.
+- `pkg add <name>...` checks each package on all four supported systems
+  (missing, unsupported, unfree, broken, or failing to evaluate), adds the
+  names in sorted order, and runs `bootstrap/home.sh switch`. If anything
+  fails, `nix/packages.nix` is restored and nothing is installed. Packages
+  that exist only on Linux go in the Linux-only list in `nix/home.nix`.
+- `pkg remove <name>...` removes listed names and switches, with the same
+  restore on failure. Tools configured through `programs.*` in `nix/home.nix`
+  (Neovim, Atuin, direnv, mise) are not in the list.
+- `pkg list` prints the list.
+
+Only one `pkg add` or `pkg remove` runs at a time. Commit
+`nix/packages.nix` after a change so other machines get it on their next
+switch. `pkg` rewrites the file in one fixed form: comment lines, `[`, one
+quoted name per line, `]`. It refuses a file in any other form and names the
+line to fix.
 
 ## Project commands
 

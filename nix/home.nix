@@ -36,37 +36,13 @@ in {
   home.stateVersion = "26.05";
   programs.home-manager.enable = true;
 
-  home.packages = with pkgs; [
-    actionlint
-    bat
-    bottom
-    delta
-    difftastic
-    dust
-    eza
-    fd
-    fzf
-    gh
-    git
-    gum
-    hyperfine
-    jq
-    lazygit
-    python3
-    ripgrep
-    sesh
-    shellcheck
-    shfmt
-    starship
-    tealdeer
-    tmux
-    watchexec
-    yq-go
-    zsh
-    zoxide
-  ] ++ pkgs.lib.optionals pkgs.stdenv.isLinux [
-    wl-clipboard
-    xclip
+  # Names may be dotted (python3Packages.requests); a missing one fails the
+  # build with the name it could not find.
+  home.packages = map (name: pkgs.lib.getAttrFromPath (pkgs.lib.splitString "." name) pkgs)
+    (import ./packages.nix)
+  ++ pkgs.lib.optionals pkgs.stdenv.isLinux [
+    pkgs.wl-clipboard
+    pkgs.xclip
   ];
 
   programs.atuin = {
@@ -132,6 +108,11 @@ in {
       source = ../clipboard/clipboard-copy;
       executable = true;
     };
+    # pkg gets its own jq and Bash, so removing jq from the package list
+    # (or the older Bash on macOS) cannot break it.
+    ".local/bin/pkg".source = pkgs.writeShellScript "pkg" ''
+      PATH=${pkgs.jq}/bin:$PATH exec ${pkgs.bash}/bin/bash ${../bin/pkg} "$@"
+    '';
 
     ".local/share/zsh/plugins/fzf-tab".source = inputs."fzf-tab";
     ".local/share/zsh/plugins/zsh-completions".source = inputs."zsh-completions";

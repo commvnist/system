@@ -237,6 +237,15 @@ build_pinned_home_manager() {
   [[ -x "$hm_bin" ]] || fail "Home Manager command is missing: $hm_bin"
 }
 
+# Record which checkout the active generation came from, for pkg.
+record_checkout() {
+  local record_dir=${XDG_CONFIG_HOME:-$HOME/.config}/system
+  if ! { mkdir -p "$record_dir" && printf '%s\n' "$repo_root" > "$record_dir/checkout"; }; then
+    fail "activated, but could not record the checkout in $record_dir/checkout; pkg needs it (or SYSTEM_CHECKOUT)"
+  fi
+  printf 'Recorded checkout for pkg: %s\n' "$repo_root"
+}
+
 case "$action" in
   doctor) doctor ;;
   check)
@@ -250,6 +259,7 @@ case "$action" in
     printf 'Activating through pinned Home Manager\n'
     "$hm_bin" --extra-experimental-features 'nix-command flakes' \
       --no-update-lock-file --impure --flake "path:$repo_root#$system" switch
+    record_checkout
     ;;
   status)
     show_target

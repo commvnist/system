@@ -18,6 +18,7 @@ covers project tasks, the shell utilities, and local command history.
 - `tmux`: terminal multiplexer configuration and sesh session picker.
 - `nvim`: Neovim configuration; `vi` and `vim` invoke Neovim.
 - `mise.toml`: project commands (`mise tasks ls` lists them).
+- `nix/packages.nix`: the packages installed on every system; `pkg` edits it.
 
 ## Fresh-host setup
 
@@ -48,6 +49,25 @@ safe to run again after fixing a problem:
 `./install.sh --dry-run` shows the Nix install plan, or builds and previews the
 configuration, without changing anything. See the
 [installation notes](docs/nix/README.md) for macOS and WSL2 details.
+
+## Adding packages
+
+```sh
+pkg search ripgrep          # search the pinned nixpkgs
+pkg try cowsay              # use a package once, without installing it
+pkg add ripgrep jq          # install on this machine and record it
+pkg remove ripgrep          # uninstall and drop it from the list
+pkg list
+```
+
+`pkg add` checks that each package installs on every supported system, adds
+it to `nix/packages.nix`, and switches; if the switch fails, the file is put
+back. Commit `nix/packages.nix` to get the same packages on your other
+machines. The first search builds an index of the pinned nixpkgs and takes
+about a minute; later searches take about a second. See the
+[CLI tools guide](docs/tools/README.md#packages) for details.
+
+## After setup
 
 After setup, `mise run doctor`, `mise run check`, and `mise run switch` are
 shorter forms of the `bootstrap/home.sh` commands below. `mise run test` and
