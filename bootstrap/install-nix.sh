@@ -9,6 +9,7 @@ INSTALLER_URL="https://releases.nixos.org/nix/nix-${NIX_VERSION}/install"
 INSTALLER_SHA256=9adda97297d9e8ab360df95c729eabff4f4f93d6db091953c3a68f29e3fb130c
 mode=auto
 dry_run=0
+assume_yes=0
 first_uid=
 group_gid=
 user_count=32
@@ -35,6 +36,11 @@ Options:
   --group-gid NUMBER         nixbld group GID (multi-user only).
   --user-count NUMBER        Build users, 1-64 (default: 32).
   --dry-run                  Check the host and print the plan; install nothing.
+  --yes                      Do not ask: accept suggested free IDs and run the
+                             installer. With --dry-run, resolve those IDs and
+                             print the plan and its options line, which
+                             ./install.sh shows before its one confirmation
+                             and then passes back with --yes.
   -h, --help                 Show this help.
 
 Run as your normal user. The wrapper inspects accounts, offers replacement IDs
@@ -58,6 +64,7 @@ parse_args() {
         shift 2
         ;;
       --dry-run) dry_run=1; shift ;;
+      --yes) assume_yes=1; shift ;;
       -h|--help) usage; exit 0 ;;
       *) fail "unknown option: $1" ;;
     esac
@@ -309,6 +316,18 @@ choose_ids() {
     printf 'Account conflicts for this plan:\n' >&2
     for line in "${conflicts[@]}"; do printf '  - %s\n' "$line" >&2; done
     suggest_ids
+    if [[ "$assume_yes" == 1 ]]; then
+      if [[ "$ids_supplied" == 1 ]]; then
+        fail 'the IDs given on the command line are taken; choose free ones (see the conflicts above)'
+      fi
+      if [[ -z "$suggested_first_uid" || -z "$suggested_group_gid" ]]; then
+        fail 'no free IDs found in the search range; choose IDs manually with CLI options or reduce --user-count'
+      fi
+      printf 'Using the suggested free IDs: first UID %s, group GID %s\n' "$suggested_first_uid" "$suggested_group_gid"
+      first_uid=$suggested_first_uid
+      group_gid=$suggested_group_gid
+      continue
+    fi
     if [[ "$dry_run" == 1 ]]; then
       if [[ -n "$suggested_first_uid" && -n "$suggested_group_gid" ]]; then
         printf 'Try --first-uid %s --group-gid %s (then run --dry-run again).\n' \
@@ -318,10 +337,10 @@ choose_ids() {
       fi
       exit 2
     fi
-    [[ -t 0 ]] || fail 'conflicts require an interactive terminal or explicit free IDs'
     if [[ -z "$suggested_first_uid" || -z "$suggested_group_gid" ]]; then
       fail 'no free IDs found in the search range; choose IDs manually with CLI options or reduce --user-count'
     fi
+    [[ -t 0 ]] || fail 'conflicts require an interactive terminal or explicit free IDs'
     printf 'Suggested first UID: %s; suggested group GID: %s\n' "$suggested_first_uid" "$suggested_group_gid"
     read -r -p "First build UID [$suggested_first_uid]: " response || fail 'input ended'
     first_uid=${response:-$suggested_first_uid}
@@ -349,6 +368,17 @@ print_plan() {
   printf 'The upstream installer will request administrator access and change system files.\n'
 }
 
+# The options that reproduce this plan exactly. ./install.sh reads this line
+# from a dry run and passes it back, so the install matches what was shown.
+print_install_options() {
+  if [[ "$mode" == multi ]]; then
+    printf 'Install options: --mode multi --first-uid %s --group-gid %s --user-count %s\n' \
+      "$first_uid" "$group_gid" "$user_count"
+  else
+    printf 'Install options: --mode single\n'
+  fi
+}
+
 verify_installer() {
   local installer=$1 checksum
   [[ -s "$installer" ]] || fail 'downloaded installer was empty'
@@ -367,9 +397,11 @@ verify_installer() {
 install_nix() {
   local installer reply
   [[ "$(id -u)" != 0 ]] || fail 'run this guide as your normal user; the upstream installer will request sudo'
-  [[ -t 0 ]] || fail 'installation requires an interactive terminal; use --dry-run for a noninteractive check'
-  read -r -p 'Type install to download and run the upstream installer: ' reply || fail 'input ended'
-  [[ "$reply" == install ]] || fail 'installation cancelled'
+  if [[ "$assume_yes" != 1 ]]; then
+    [[ -t 0 ]] || fail 'installation requires an interactive terminal or --yes; use --dry-run for a noninteractive check'
+    read -r -p 'Type install to download and run the upstream installer: ' reply || fail 'input ended'
+    [[ "$reply" == install ]] || fail 'installation cancelled'
+  fi
 
   installer=$temp_dir/nix-install.sh
   curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
@@ -412,7 +444,10 @@ main() {
     choose_ids
   fi
   print_plan
-  [[ "$dry_run" == 1 ]] && return 0
+  if [[ "$dry_run" == 1 ]]; then
+    print_install_options
+    return 0
+  fi
   install_nix
 }
 

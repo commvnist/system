@@ -27,7 +27,7 @@ upstreams no longer met this repository's active-maintenance rule.
 
 To see individual missing plugin names during shell startup, set
 `ZSH_PLUGIN_DEBUG=1` temporarily.
-`./install.sh` offers this change. To make Zsh your login shell by hand,
+`./install.sh` makes this change as part of its plan. To make Zsh your login shell by hand,
 choose a stable OS-installed path listed in `/etc/shells` (typically `/bin/zsh` or `/usr/bin/zsh` on Linux), then run
 `chsh -s /that/path`. Do not use `$(command -v zsh)` here: after activation it
 may point into a Nix profile that changes with Home Manager generations.

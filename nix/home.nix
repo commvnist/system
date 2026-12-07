@@ -10,6 +10,11 @@ let
     aarch64-darwin = { asset = "macos-arm64"; hash = "sha256-8g18xVWlsO57ilBKy8JYO+GwhI1kEVz76EEZzrcFAls="; };
   };
   release = miseReleases.${pkgs.stdenv.hostPlatform.system};
+  # The installed sys runs the store copy of bin/sys with its own tools first
+  # on PATH; it then runs the recorded checkout's scripts.
+  sysCommand = pkgs.writeShellScript "sys" ''
+    PATH=${pkgs.lib.makeBinPath [ pkgs.jq pkgs.git pkgs.bash ]}:$PATH exec ${pkgs.bash}/bin/bash ${../bin/sys} "$@"
+  '';
   misePackage = pkgs.stdenvNoCC.mkDerivation {
     pname = "mise";
     version = miseVersion;
@@ -108,10 +113,11 @@ in {
       source = ../clipboard/clipboard-copy;
       executable = true;
     };
-    # pkg gets its own jq and Bash, so removing jq from the package list
-    # (or the older Bash on macOS) cannot break it.
+    # sys (and pkg through it) gets its own jq, Git and Bash, so removing them
+    # from the package list (or the older Bash on macOS) cannot break it.
+    ".local/bin/sys".source = sysCommand;
     ".local/bin/pkg".source = pkgs.writeShellScript "pkg" ''
-      PATH=${pkgs.jq}/bin:$PATH exec ${pkgs.bash}/bin/bash ${../bin/pkg} "$@"
+      exec ${sysCommand} pkg "$@"
     '';
 
     ".local/share/zsh/plugins/fzf-tab".source = inputs."fzf-tab";

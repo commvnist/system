@@ -43,7 +43,9 @@ bash bootstrap/install-nix.sh
 ```
 
 The first command checks existing accounts and prints the proposed install.
-The second command asks before downloading the Nix 2.35.2 release script from
+The second command asks before downloading (`--yes` skips that question and
+takes the suggested free IDs when the defaults are taken; `./install.sh`
+passes it after its own confirmation) the Nix 2.35.2 release script from
 `https://releases.nixos.org/nix/nix-2.35.2/install`. The wrapper compares its
 SHA-256 with the pinned value before execution. The upstream installer requests
 `sudo` and shows its own changes before applying them. The guide does not install
@@ -138,16 +140,16 @@ On Linux it uses keyed NSS lookups (including directory accounts supported by
 
 `./install.sh` continues from here after a Nix install. When running the steps
 by hand, open a new shell, run `nix --version`, then
-`bash bootstrap/home.sh doctor`, `check`, and `switch` in that order. A
-conflict from `check` means an existing path is owned outside Home Manager;
-inspect it and move or unlink it deliberately. See the
+`bash bootstrap/home.sh doctor`, `check`, and `switch` in that order. `check`
+lists each existing path owned outside Home Manager; `switch` moves it to
+`<path>.pre-system` and logs it in `~/.local/state/system/backups.log`. See the
 [one-time Stow migration](../../README.md#fresh-host-setup) if you used this
 repository before Home Manager became its sole configuration manager.
 After switching, `nix flake metadata path:$PWD` should work without extra
 feature flags because Home Manager links `~/.config/nix/nix.conf`.
 
-Use `bash bootstrap/home.sh status` to list generations and
-`bash bootstrap/home.sh rollback` to activate the previous one. Rollback works
+Use `sys generations` (or `bash bootstrap/home.sh status`) to list generations
+and `sys rollback` to activate the previous one. Rollback works
 from the installed Home Manager command even if the current flake no longer
 builds. For a partially installed Nix daemon, follow the repair instructions
 for the installer that created it; this repository will not overwrite `/nix`.

@@ -12,16 +12,41 @@ new Zsh session to load the Atuin and direnv hooks.
 | Git and GitHub | `git`, `delta`, `difft`, `gh`, `lazygit` |
 | Inspect and measure | `dust`, `btm` (bottom), `hyperfine`, `watchexec` |
 | Shell interaction | `atuin`, `gum`, `starship`, `tmux`, `sesh` |
+| This machine | `sys` (status, update, upgrade, switch, edit, ...) |
 | Packages | `pkg` (search, try, add, remove, list) |
 | Projects and environments | `mise`, `direnv`, `nix-direnv` |
 | Repo checks | `shellcheck`, `shfmt`, `actionlint`, `python3` |
 
+## Managing this machine
+
+`sys` works on the checkout that the last `bootstrap/home.sh switch` (or
+`./install.sh`, or `sys switch`) activated, recorded in
+`~/.config/system/checkout`; set `SYSTEM_CHECKOUT` to use another one. It runs
+that checkout's own scripts, so it always matches the checked-out
+configuration. It brings its own Git, jq and Bash.
+
+- `sys status` shows the checkout path, branch, uncommitted changes, how far
+  it is behind or ahead of its upstream as of the last fetch (no network),
+  the login shell, and `doctor`'s report on Nix and the active generation.
+- `sys update` pulls the checkout with `git pull --ff-only` and switches. It
+  refuses when tracked files have uncommitted changes or the branch has no
+  upstream; a diverged branch makes the pull fail and nothing is switched.
+- `sys upgrade [input...]` updates the pinned flake inputs (all by default),
+  validates them on every supported system, and switches. If any step fails,
+  `flake.lock` is put back. Commit `flake.lock` afterwards.
+- `sys switch`, `sys check`, `sys doctor`, `sys rollback` and
+  `sys generations` run `bootstrap/home.sh` (`generations` is its `status`).
+- `sys edit` opens the checkout in `$VISUAL` or `$EDITOR` (default `vi`).
+- `sys path` prints the checkout, for example `cd "$(sys path)"`.
+- `sys setup [--yes] [--dry-run]` runs `./install.sh` again.
+- `sys pkg <command>` is `pkg <command>`.
+
 ## Packages
 
 `pkg` manages `nix/packages.nix`, the list of nixpkgs packages Home Manager
-installs on every supported system. It works on the checkout that the last
-`bootstrap/home.sh switch` (or `./install.sh`) ran from, recorded in
-`~/.config/system/checkout`; set `SYSTEM_CHECKOUT` to use another one.
+installs on every supported system. The installed `pkg` runs `sys pkg`, so it
+works on the checkout `sys` uses; `bin/pkg` run from a checkout works on that
+checkout.
 
 - `pkg search <term>...` searches the pinned nixpkgs, so every result is a
   version `pkg add` would install. Terms are regular expressions; results
