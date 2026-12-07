@@ -172,3 +172,7 @@ Preferred final response format:
 7. Exact commands used or recommended for verification.
 
 Operate as if the codebase will be maintained, debugged, and extended by serious engineers under real constraints. Your work should reduce future cognitive load, operational ambiguity, and failure-diagnosis time, not merely satisfy the immediate prompt.
+
+Repository notes:
+
+- Shell scripts must run under Bash 3.2, the `/bin/bash` on macOS. Open every `case` pattern inside `$(...)` with `(` (`(foo) ...;;`): without it, Bash 3.2 fails with "syntax error near unexpected token `;;'" when the substitution runs, and `bash -n` under Bash 3.2 passed the same file. Under `set -u`, expand `"${array[@]}"` only when the array is non-empty: Bash before 4.4 reports an empty one as unbound. Linux runs use a newer Bash and show neither; the macOS jobs' `mise run test` does.
