@@ -25,10 +25,25 @@ class NeovimNavigationTest(unittest.TestCase):
             result = directory / "result"
             log = directory / "tmux.log"
             script = directory / "test.vim"
+            children = directory / "children"
+            # Language servers run detached and outlive `qa!`; one still writing
+            # its log under XDG_CACHE_HOME makes the temporary directory's
+            # cleanup fail (ENOTEMPTY). Stop every client, including any that
+            # registers late, until Neovim has no child process left.
+            stop_language_servers = (
+                "lua assert(vim.wait(5000, function()"
+                " for _, client in ipairs(vim.lsp.get_clients()) do client:stop(true) end"
+                " return #vim.api.nvim_get_proc_children(vim.fn.getpid()) == 0"
+                " end), 'language servers still running after 5 s: '"
+                " .. vim.inspect(vim.api.nvim_get_proc_children(vim.fn.getpid())))\n"
+            )
             script.write_text(
                 "set nomore\n"
                 + commands
-                + f"\ncall writefile([string(winnr()), maparg('<Space>v', 'n'), getline(1), get(g:, 'surrounded', ''), get(g:, 'commented', '')], '{result}')\nqa!\n"
+                + f"\ncall writefile([string(winnr()), maparg('<Space>v', 'n'), getline(1), get(g:, 'surrounded', ''), get(g:, 'commented', '')], '{result}')\n"
+                + f"call writefile(map(nvim_get_proc_children(getpid()), 'string(v:val)'), '{children}')\n"
+                + stop_language_servers
+                + "qa!\n"
             )
             env = dict(
                 os.environ,
@@ -81,6 +96,11 @@ class NeovimNavigationTest(unittest.TestCase):
             self.assertNotIn("Error in ", process.stderr)
             self.assertNotIn("Error detected", process.stderr)
             self.assertTrue(result.exists(), "Neovim did not write its test result")
+            # A process Neovim started that outlives it can still write into
+            # this directory while it is removed (ENOTEMPTY on cleanup).
+            for pid in children.read_text().split():
+                with self.assertRaises(ProcessLookupError, msg=f"process {pid} started by Neovim outlived it"):
+                    os.kill(int(pid), 0)
             return result.read_text(), log.read_text() if log.exists() else ""
 
     def test_all_ctrl_directions_move_between_nvim_splits(self) -> None:
