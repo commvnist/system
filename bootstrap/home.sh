@@ -14,8 +14,6 @@ Usage: bootstrap/home.sh doctor|check|switch|status|rollback
 EOF
 }
 
-fail() { printf 'Error: %s\n' "$*" >&2; exit 1; }
-
 if [[ $# != 1 ]]; then usage >&2; exit 2; fi
 case "$1" in
   doctor|check|switch|status|rollback) action=$1 ;;
@@ -24,6 +22,8 @@ case "$1" in
 esac
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=bootstrap/lib.sh
+source "$repo_root/bootstrap/lib.sh"
 case "$(uname -s)" in
   Linux) os=linux ;;
   Darwin) os=darwin ;;
@@ -51,24 +51,6 @@ else
 fi
 [[ "$home_uid" == "$(id -u)" ]] ||
   fail "HOME is owned by UID $home_uid but the current UID is $(id -u); use the intended user's shell"
-
-find_nix() {
-  local nix_dir
-  if command -v nix >/dev/null 2>&1; then
-    nix_bin=$(command -v nix)
-  elif [[ -x /nix/var/nix/profiles/default/bin/nix ]]; then
-    nix_bin=/nix/var/nix/profiles/default/bin/nix
-  elif [[ -x "$HOME/.nix-profile/bin/nix" ]]; then
-    nix_bin=$HOME/.nix-profile/bin/nix
-  else
-    fail 'Nix was not found; see docs/nix/README.md for installation or repair'
-  fi
-  # Home Manager invokes nix, nix-env, and nix-instantiate itself.
-  nix_dir=$(dirname "$nix_bin")
-  export PATH="$nix_dir:$PATH"
-  export NIX_CONFIG="${NIX_CONFIG:+$NIX_CONFIG
-}extra-experimental-features = nix-command flakes"
-}
 
 require_lock() {
   [[ -f "$repo_root/flake.lock" ]] ||

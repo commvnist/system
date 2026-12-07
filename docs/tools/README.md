@@ -17,7 +17,8 @@ new Zsh session to load the Atuin and direnv hooks.
 
 ## Project commands
 
-Review `mise.toml` and run `mise trust mise.toml` once per checkout. Then run
+`./install.sh` trusts this checkout's `mise.toml`; for any other checkout,
+review that file and run `mise trust mise.toml`. Then run
 `mise tasks ls` to see the commands in that file. The
 common flow is `mise run doctor`, `mise run check`, then `mise run switch`.
 Use `mise run test` and `mise run lint` after activation. Mise runs tasks

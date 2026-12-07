@@ -22,25 +22,35 @@ covers project tasks, the shell utilities, and local command history.
 ## Fresh-host setup
 
 Install Git and the [installer prerequisites](docs/nix/README.md#prerequisites)
-with your host package manager, then clone this repository and run these
-commands from its root as your normal user. On a new WSL2 distro, first choose
-the [default user and systemd mode](docs/nix/README.md#wsl2-first-run).
-If Nix is already installed, skip the first two commands. The [guided installer](bootstrap/install-nix.sh)
-prints its plan and checks build-account IDs before it changes the host; see
-the [installation notes](docs/nix/README.md) for macOS and WSL2 details.
+with your host package manager (on a new WSL2 distro, first choose the
+[default user and systemd mode](docs/nix/README.md#wsl2-first-run)). Then,
+as your normal user:
 
 ```sh
-bash bootstrap/install-nix.sh --dry-run
-bash bootstrap/install-nix.sh
-# Open a new shell after Nix installation.
-bash bootstrap/home.sh doctor
-bash bootstrap/home.sh check
-bash bootstrap/home.sh switch
+git clone https://github.com/commvnist/system.git ~/repos/system
+cd ~/repos/system
+./install.sh
 ```
 
-Once Home Manager is active, review `mise.toml` and run `mise trust mise.toml`
-once per checkout. Then use `mise run doctor`, `mise run check`, and
-`mise run switch` as shorter project commands. `mise run test` and
+`install.sh` runs these steps, skipping any that are already done, so it is
+safe to run again after fixing a problem:
+
+1. **Nix:** if Nix is missing, the [guided installer](bootstrap/install-nix.sh)
+   prints its plan, checks build-account IDs, and asks before it changes the
+   host. The new Nix is loaded into the same process; no new shell is needed.
+2. **Configuration:** builds the pinned Home Manager configuration, stops if
+   an existing file would be replaced, then activates it.
+3. **Project tasks:** trusts this checkout's `mise.toml`.
+4. **Login shell:** if your login shell is not Zsh, or is a Zsh inside Nix,
+   offers to switch to the OS-installed Zsh listed in `/etc/shells` (never
+   the Nix one, which a later switch could remove).
+
+`./install.sh --dry-run` shows the Nix install plan, or builds and previews the
+configuration, without changing anything. See the
+[installation notes](docs/nix/README.md) for macOS and WSL2 details.
+
+After setup, `mise run doctor`, `mise run check`, and `mise run switch` are
+shorter forms of the `bootstrap/home.sh` commands below. `mise run test` and
 `mise run lint` cover the repo checks.
 
 Check `nix flake metadata path:$PWD` in the new shell; Home Manager enables
@@ -73,8 +83,7 @@ source.
 The former plugin helper may leave a broken `~/.local/bin/zsh-plugin-sync`
 symlink; remove it if it points into this repository.
 Nix-managed dotfiles are copied into the Nix store, so edit the repository and
-run `switch` again to apply changes. Changing your login shell is a separate
-host setting. The wrapper uses `--impure` only for the current username and
+run `switch` again to apply changes. The wrapper uses `--impure` only for the current username and
 home path; packages and plugins come from the committed `flake.lock` and the
 mise release hashes in `nix/home.nix`.
 

@@ -72,7 +72,7 @@ jobs:
       - name: Check scripts and bindings
         shell: bash
         run: |
-          bash -n bootstrap/*.sh tests/*.sh clipboard/clipboard-copy
+          bash -n install.sh bootstrap/*.sh tests/*.sh clipboard/clipboard-copy
           nvim --version | sed -n '1p' | grep -q '^NVIM'
           vim --version | sed -n '1p' | grep -q '^NVIM'
           atuin --version
