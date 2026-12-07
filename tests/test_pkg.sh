@@ -249,17 +249,18 @@ overlap=$(awk '/^start/{n++; if (n>1) bad=1} /^end/{n--} END{print bad+0}' "$log
 }
 scenarios=$((scenarios + 1))
 
-# Without SYSTEM_CHECKOUT, pkg uses the checkout home.sh recorded.
-mkdir -p "$test_home/.config/system"
-printf '%s\n' "$checkout" > "$test_home/.config/system/checkout"
-output=$(env -i HOME="$test_home" PATH="$mock_bin:/usr/bin:/bin" bash "$repo_root/bin/pkg" list 2>&1) &&
+# Without SYSTEM_CHECKOUT, pkg acts on the checkout it lives in.
+mkdir -p "$checkout/bin"
+cp "$repo_root/bin/pkg" "$checkout/bin/pkg"
+printf '%s' "$base_list" > "$checkout/nix/packages.nix"
+output=$(env -i HOME="$test_home" PATH="$mock_bin:/usr/bin:/bin" bash "$checkout/bin/pkg" list 2>&1) &&
   status=0 || status=$?
 assert_status "$status" 0 "$output"
-rm "$test_home/.config/system/checkout"
-output=$(env -i HOME="$test_home" PATH="$mock_bin:/usr/bin:/bin" bash "$repo_root/bin/pkg" list 2>&1) &&
-  status=0 || status=$?
+[[ "$output" == $'bat\nripgrep' ]] || { printf 'list from its own checkout printed: %s\n' "$output" >&2; exit 1; }
+output=$(env -i HOME="$test_home" PATH="$mock_bin:/usr/bin:/bin" SYSTEM_CHECKOUT="$test_dir/missing" \
+  bash "$checkout/bin/pkg" list 2>&1) && status=0 || status=$?
 assert_status "$status" 1 "$output"
-assert_contains "$output" 'run ./install.sh'
+assert_contains "$output" "$test_dir/missing is not a system checkout"
 scenarios=$((scenarios + 2))
 
 # The real checker against the pinned flake.

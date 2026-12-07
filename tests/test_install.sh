@@ -163,6 +163,7 @@ assert_contains "$calls" "home switch nix=$mock_bin/nix"
 assert_contains "$calls" "mise trust $checkout/mise.toml"
 assert_contains "$calls" "chsh -s $test_dir/os/zsh"
 assert_contains "$output" "Login shell set to $test_dir/os/zsh"
+assert_contains "$output" 'Manage this machine from now on with sys'
 
 # At a terminal, one "y" carries out the plan; anything else changes nothing.
 run_install_tty y --

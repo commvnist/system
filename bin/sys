@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# Manage this machine's setup from anywhere: show its state, pull and apply
+# changes, upgrade pinned inputs, and edit the configuration. Home Manager
+# installs this file as ~/.local/bin/sys; it acts on the checkout recorded by
+# the last `bootstrap/home.sh switch`. Each command runs the checkout's own
+# scripts, so behaviour always matches the checked-out configuration.
+# Bash 3.2 compatible for the Bash shipped with macOS.
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: sys <command> [arguments]
+
+  status              Show the checkout, Nix and the active configuration.
+  update              Pull the checkout (fast-forward only) and apply it.
+  upgrade [input...]  Update pinned inputs (default: all), validate and apply
+                      them; flake.lock is put back if any step fails.
+  switch              Apply the checkout's configuration. Files in the way
+                      are moved aside; does nothing if it is already active.
+  check               Build and preview what switch would do; change nothing.
+  rollback            Activate the previous generation.
+  generations         List the configuration generations.
+  doctor              Inspect this host without downloading or changing anything.
+  setup [--yes]       Run the installer again (see ./install.sh --help).
+  edit                Open the checkout in $EDITOR; run sys switch afterwards.
+  path                Print the checkout's path, for example: cd "$(sys path)"
+  pkg <command>       Search, try, add and remove packages (see sys pkg help).
+
+The checkout comes from SYSTEM_CHECKOUT, else from the path recorded in
+${XDG_CONFIG_HOME:-~/.config}/system/checkout by the last switch.
+EOF
+}
+
+die() { printf 'sys: %s\n' "$*" >&2; exit 1; }
+
+find_checkout() {
+  local record=${XDG_CONFIG_HOME:-$HOME/.config}/system/checkout
+  if [[ -n "${SYSTEM_CHECKOUT:-}" ]]; then
+    checkout=$SYSTEM_CHECKOUT
+  elif [[ -r "$record" ]]; then
+    IFS= read -r checkout < "$record" || die "could not read $record"
+  else
+    die "no checkout recorded in $record; run ./install.sh from the repository, or set SYSTEM_CHECKOUT"
+  fi
+  [[ -f "$checkout/flake.nix" && -f "$checkout/bootstrap/home.sh" ]] ||
+    die "$checkout is not a system checkout (no flake.nix or bootstrap/home.sh); set SYSTEM_CHECKOUT or switch from the right checkout"
+}
+
+home() { bash "$checkout/bootstrap/home.sh" "$@"; }
+
+git_in() { git -C "$checkout" "$@"; }
+
+# Print the checkout's Git state without touching the network: the upstream
+# comparison uses the last fetch.
+show_checkout() {
+  local branch changes upstream counts behind ahead
+  printf 'Checkout: %s\n' "$checkout"
+  if ! command -v git >/dev/null 2>&1 || ! git_in rev-parse --git-dir >/dev/null 2>&1; then
+    printf 'Git: not a Git checkout\n'
+    return 0
+  fi
+  branch=$(git_in symbolic-ref --quiet --short HEAD || printf 'detached at %s' "$(git_in rev-parse --short HEAD)")
+  changes=$(git_in status --porcelain | wc -l | tr -d ' ')
+  if [[ "$changes" == 0 ]]; then
+    printf 'Branch: %s, no uncommitted changes\n' "$branch"
+  else
+    printf 'Branch: %s, %s uncommitted change(s)\n' "$branch" "$changes"
+  fi
+  if upstream=$(git_in rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null); then
+    counts=$(git_in rev-list --left-right --count "HEAD...@{u}")
+    ahead=${counts%%[[:space:]]*}
+    behind=${counts##*[[:space:]]}
+    printf 'Upstream: %s, %s behind and %s ahead as of the last fetch\n' "$upstream" "$behind" "$ahead"
+    if ((behind > 0)); then printf 'Run sys update to pull and apply %s commit(s).\n' "$behind"; fi
+  else
+    printf 'Upstream: none (sys update needs a tracking branch)\n'
+  fi
+}
+
+cmd_status() {
+  (($# == 0)) || die 'status takes no arguments'
+  show_checkout
+  printf 'Login shell: %s\n' "${SHELL:-unknown}"
+  home doctor
+}
+
+cmd_update() {
+  (($# == 0)) || die 'update takes no arguments'
+  command -v git >/dev/null 2>&1 || die 'git is not installed'
+  git_in rev-parse --git-dir >/dev/null 2>&1 || die "$checkout is not a Git checkout"
+  # Pulling over local edits could mix them into a merge; keep them separate.
+  if [[ -n "$(git_in status --porcelain --untracked-files=no)" ]]; then
+    die "$checkout has uncommitted changes; commit or stash them, then run sys update again"
+  fi
+  git_in rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1 ||
+    die "the current branch of $checkout has no upstream; set one with git branch --set-upstream-to"
+  printf 'Pulling %s\n' "$checkout"
+  git_in pull --ff-only ||
+    die 'pull failed (see the Git error above); the checkout and the active configuration are unchanged'
+  home switch
+}
+
+lock=
+saved_lock=
+# Put the saved flake.lock back; used on failure and on interrupt.
+restore_lock() {
+  [[ -n "$saved_lock" ]] || return 0
+  if mv -f "$saved_lock" "$lock"; then
+    printf 'sys: flake.lock was restored, so the next switch uses the old inputs\n' >&2
+  else
+    printf 'sys: could not restore %s; the old version is in %s\n' "$lock" "$saved_lock" >&2
+  fi
+  saved_lock=
+}
+
+# Update inputs, validate, and apply; on any failure or interrupt put
+# flake.lock back so the checkout keeps describing the active configuration.
+# The saved copy lives outside the checkout so an interrupt cannot leave it
+# there as an untracked file.
+cmd_upgrade() {
+  lock=$checkout/flake.lock
+  [[ -f "$lock" ]] || die "$lock is missing; restore it from Git first"
+  saved_lock=$(mktemp "${TMPDIR:-/tmp}/sys-flake-lock.XXXXXX") || die "could not save a copy of $lock"
+  cp "$lock" "$saved_lock" || { rm -f "$saved_lock"; die "could not save a copy of $lock"; }
+  trap 'restore_lock; exit 130' INT
+  trap 'restore_lock; exit 143' TERM
+  trap 'restore_lock; exit 129' HUP
+  if bash "$checkout/bootstrap/update.sh" "$@" && home switch; then
+    trap - INT TERM HUP
+    rm -f "$saved_lock"
+    saved_lock=
+    if command -v git >/dev/null 2>&1 && git_in rev-parse --git-dir >/dev/null 2>&1; then
+      git_in --no-pager diff --stat -- flake.lock
+    fi
+    printf 'Upgraded. Commit flake.lock to keep this on your other machines.\n'
+    return 0
+  fi
+  restore_lock
+  die 'upgrade failed (see the errors above)'
+}
+
+cmd_edit() {
+  (($# == 0)) || die 'edit takes no arguments'
+  local editor=${VISUAL:-${EDITOR:-vi}}
+  # The editor variable may hold arguments, such as "code --wait".
+  # shellcheck disable=SC2086
+  (cd "$checkout" && $editor .) || die "the editor ($editor) exited with an error"
+  printf 'Run sys switch to apply your changes, or sys check to preview them.\n'
+}
+
+(($#)) || { usage >&2; exit 2; }
+command=$1
+shift
+case "$command" in
+  -h|--help|help) usage; exit 0 ;;
+esac
+find_checkout
+case "$command" in
+  status) cmd_status "$@" ;;
+  update) cmd_update "$@" ;;
+  upgrade) cmd_upgrade "$@" ;;
+  switch|check|rollback|doctor)
+    (($# == 0)) || die "$command takes no arguments"
+    home "$command"
+    ;;
+  generations)
+    (($# == 0)) || die 'generations takes no arguments'
+    home status
+    ;;
+  setup) exec bash "$checkout/install.sh" "$@" ;;
+  edit) cmd_edit "$@" ;;
+  path) (($# == 0)) || die 'path takes no arguments'; printf '%s\n' "$checkout" ;;
+  pkg) SYSTEM_CHECKOUT=$checkout exec bash "$checkout/bin/pkg" "$@" ;;
+  *) printf 'sys: unknown command: %s\n\n' "$command" >&2; usage >&2; exit 2 ;;
+esac

@@ -148,8 +148,8 @@ repository before Home Manager became its sole configuration manager.
 After switching, `nix flake metadata path:$PWD` should work without extra
 feature flags because Home Manager links `~/.config/nix/nix.conf`.
 
-Use `bash bootstrap/home.sh status` to list generations and
-`bash bootstrap/home.sh rollback` to activate the previous one. Rollback works
+Use `sys generations` (or `bash bootstrap/home.sh status`) to list generations
+and `sys rollback` to activate the previous one. Rollback works
 from the installed Home Manager command even if the current flake no longer
 builds. For a partially installed Nix daemon, follow the repair instructions
 for the installer that created it; this repository will not overwrite `/nix`.

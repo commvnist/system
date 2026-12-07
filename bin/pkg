@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Search for, try, add and remove Nix packages in this repository's pinned
-# configuration. Home Manager installs this file as ~/.local/bin/pkg; it acts
-# on the checkout recorded by the last `bootstrap/home.sh switch`.
+# configuration. It acts on the checkout it lives in, or on SYSTEM_CHECKOUT;
+# the installed ~/.local/bin/pkg runs `sys pkg`, which sets SYSTEM_CHECKOUT to
+# the checkout recorded by the last `bootstrap/home.sh switch`.
 # Bash 3.2 compatible for the Bash shipped with macOS.
 set -euo pipefail
 
@@ -22,8 +23,8 @@ ripgrep. `add` checks that each package installs
 on every supported system first, and restores nix/packages.nix if the switch
 fails. Commit nix/packages.nix to keep a change on your other machines.
 
-The checkout comes from SYSTEM_CHECKOUT, else from the path recorded in
-${XDG_CONFIG_HOME:-~/.config}/system/checkout by bootstrap/home.sh switch.
+The installed pkg acts on the checkout the last switch recorded (see
+sys path).
 EOF
 }
 
@@ -32,16 +33,9 @@ die() { printf 'pkg: %s\n' "$*" >&2; exit 1; }
 # --- Checkout --------------------------------------------------------------
 
 find_checkout() {
-  local record=${XDG_CONFIG_HOME:-$HOME/.config}/system/checkout
-  if [[ -n "${SYSTEM_CHECKOUT:-}" ]]; then
-    checkout=$SYSTEM_CHECKOUT
-  elif [[ -r "$record" ]]; then
-    IFS= read -r checkout < "$record" || die "could not read $record"
-  else
-    die "no checkout recorded in $record; run ./install.sh from the repository, or set SYSTEM_CHECKOUT"
-  fi
+  checkout=${SYSTEM_CHECKOUT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
   [[ -f "$checkout/flake.nix" && -f "$checkout/nix/packages.nix" && -f "$checkout/bootstrap/lib.sh" ]] ||
-    die "$checkout is not a system checkout (no flake.nix or nix/packages.nix); set SYSTEM_CHECKOUT or switch from the right checkout"
+    die "$checkout is not a system checkout (no flake.nix or nix/packages.nix); set SYSTEM_CHECKOUT or run pkg from a checkout"
   packages_file=$checkout/nix/packages.nix
   flake_ref=path:$checkout
   # Reuse the bootstrap scripts' Nix lookup (find_nix, fail).

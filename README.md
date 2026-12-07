@@ -59,6 +59,28 @@ up, changes nothing:
 missing) without changing anything. See the
 [installation notes](docs/nix/README.md) for macOS and WSL2 details.
 
+## Managing this machine
+
+Setup installs `sys`, which works from any directory on the checkout that was
+last activated:
+
+```sh
+sys status          # checkout, Git state, Nix and the active configuration
+sys update          # git pull --ff-only, then apply
+sys upgrade         # update the pinned inputs, validate and apply them
+sys edit            # open the checkout in $EDITOR; then sys switch
+sys switch          # apply the checkout (does nothing if already active)
+sys check           # preview what switch would do
+sys rollback        # go back to the previous generation
+sys pkg add jq      # the same as pkg add jq
+```
+
+`sys update` refuses to pull over uncommitted changes or a diverged branch,
+and leaves the active configuration alone when the pull fails. `sys upgrade`
+puts `flake.lock` back if the update, its checks or the switch fail. See the
+[CLI tools guide](docs/tools/README.md#managing-this-machine) for every
+command.
+
 ## Adding packages
 
 ```sh
@@ -78,9 +100,9 @@ about a minute; later searches take about a second. See the
 
 ## After setup
 
-After setup, `mise run doctor`, `mise run check`, and `mise run switch` are
-shorter forms of the `bootstrap/home.sh` commands below. `mise run test` and
-`mise run lint` cover the repo checks.
+Inside the checkout, `mise run doctor`, `mise run check`, and
+`mise run switch` run the same `bootstrap/home.sh` commands as `sys`.
+`mise run test` and `mise run lint` cover the repo checks.
 
 Check `nix flake metadata path:$PWD` in the new shell; Home Manager enables
 flakes for ordinary Nix commands. Neovim yanks and puts use the host clipboard
@@ -103,8 +125,7 @@ through the pinned Home Manager command; existing unmanaged files are moved
 even when their contents match, so Home Manager can own their paths. A parent
 directory in the way (for example a symlinked `~/.config`) is never moved:
 `check` and `switch` stop and name it. To see or restore Home Manager
-generations, run `bash bootstrap/home.sh status` or
-`bash bootstrap/home.sh rollback`. A rollback needs a
+generations, run `sys generations` or `sys rollback`. A rollback needs a
 previous generation and does not move backed-up files back.
 
 If you used this repository's former Stow setup, run
@@ -125,10 +146,12 @@ in mind when updating the lock file on an Intel Mac.
 
 ## Updating and verification
 
-`bash bootstrap/update.sh [input ...]` updates selected flake inputs (or all
-inputs when none are named), builds the native Home Manager check, and
-evaluates all supported systems. Review changes to `flake.lock` before running
-`switch`. The update command does not activate your home. The [validation guide](docs/nix/README.md#validation-and-recovery)
+`sys upgrade [input ...]` runs `bootstrap/update.sh`, which updates selected
+flake inputs (or all inputs when none are named), builds the native Home
+Manager check, and evaluates all supported systems; it then switches, and
+restores `flake.lock` if any of these steps fail. `bash bootstrap/update.sh`
+on its own validates without activating, so you can review `flake.lock`
+first. The [validation guide](docs/nix/README.md#validation-and-recovery)
 covers tests, first-host smoke checks, and rollback.
 
 Package notes are indexed in [docs/README.md](docs/README.md).

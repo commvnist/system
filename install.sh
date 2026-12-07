@@ -31,7 +31,8 @@ Usage: ./install.sh [--yes] [--dry-run]
   -h, --help   Show this help.
 
 Safe to run again: steps already done are skipped. Paths in the way of a
-managed file are moved to <path>.pre-system and listed.
+managed file are moved to <path>.pre-system and listed. After setup, the sys
+command manages this machine (sys --help).
 EOF
 }
 
@@ -230,4 +231,4 @@ if ((install_nix)); then run_nix_install; fi
 if ((activate)); then run_switch; fi
 trust_tasks
 if [[ -n "$login_zsh" ]]; then run_chsh; fi
-printf '\nDone. Open a new terminal, or run: exec zsh -l\n'
+printf '\nDone. Open a new terminal, or run: exec zsh -l\nManage this machine from now on with sys (sys --help).\n'

@@ -181,7 +181,7 @@ assert_contains "$(cat "$test_dir/hm.log")" "--flake path:$test_dir/repo#aarch64
   { printf 'switch did not move .zshrc to a fresh backup name\n' >&2; exit 1; }
 assert_contains "$(cat "$backup_log")" "$test_home/.zshrc"$'\t'"$test_home/.zshrc.pre-system.1"
 [[ "$(cat "$test_home/.config/system/checkout")" == "$test_dir/repo" ]] ||
-  { printf 'switch did not record the checkout for pkg\n' >&2; exit 1; }
+  { printf 'switch did not record the checkout for sys\n' >&2; exit 1; }
 rm "$test_home/.zshrc.pre-system" "$test_home/.zshrc.pre-system.1"
 ln -s "$hm_path/bin/home-manager" "$mock_bin/home-manager"
 
