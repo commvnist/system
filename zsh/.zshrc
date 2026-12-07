@@ -1,7 +1,3 @@
-# Editor
-export EDITOR=nvim
-export VISUAL=nvim
-
 # Zsh state
 _zsh_cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
 _zsh_plugin_dir="$HOME/.local/share/zsh/plugins"
@@ -63,6 +59,11 @@ setopt HIST_SAVE_NO_DUPS
 
 # Completion
 
+# Packages installed by Home Manager put their completions in the profile;
+# without the Zsh module nothing else adds this directory.
+if [[ -d "$HOME/.nix-profile/share/zsh/site-functions" ]]; then
+  fpath=("$HOME/.nix-profile/share/zsh/site-functions" $fpath)
+fi
 if [[ -d "$_zsh_plugin_dir/zsh-completions/src" ]]; then
   fpath=("$_zsh_plugin_dir/zsh-completions/src" $fpath)
 fi

@@ -7,8 +7,12 @@ the lock file. `bash bootstrap/home.sh doctor` reports how many plugins are
 present in the home directory.
 
 `.zshenv` adds the Home Manager profile and `~/.local/bin` to PATH for every
-Zsh process, including noninteractive commands launched by an app. Interactive
-keybindings and plugins remain in `.zshrc`.
+Zsh process, including noninteractive commands launched by an app, and loads
+Home Manager's session variables (`EDITOR`, `VISUAL`, and the locale archive
+Nix programs use outside NixOS). Home Manager's own Zsh module stays off, so
+`.zshrc` adds the profile's completion directory itself; every package
+installed through Nix gets tab completion. Interactive keybindings and plugins
+remain in `.zshrc`.
 
 The plugins provide fzf completion tabs, extra command completions, and syntax
 highlighting. Atuin supplies history search at `Ctrl-r` and Up Arrow in both

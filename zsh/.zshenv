@@ -7,3 +7,11 @@ fi
 if [[ -d "$HOME/.local/bin" && ":$PATH:" != *":$HOME/.local/bin:"* ]]; then
   export PATH="$HOME/.local/bin:$PATH"
 fi
+
+# Home Manager's Zsh module is deliberately off (this file and .zshrc are
+# linked as plain files), so its session variables (EDITOR, VISUAL, and the
+# glibc locale archive that Nix programs need outside NixOS) are loaded here.
+# The script guards itself against being sourced twice.
+if [[ -r "$HOME/.nix-profile/etc/profile.d/hm-session-vars.sh" ]]; then
+  source "$HOME/.nix-profile/etc/profile.d/hm-session-vars.sh"
+fi

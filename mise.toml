@@ -24,6 +24,7 @@ run = [
   "bash tests/test_install_nix.sh",
   "bash tests/test_home.sh",
   "bash tests/test_clipboard.sh",
+  "bash tests/test_zsh.sh",
   "python3 -m unittest discover -s tests -p test_config.py",
 ]
 
