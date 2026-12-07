@@ -79,13 +79,38 @@ bash bootstrap/install-nix.sh --dry-run --first-uid 31001 --group-gid 31000
 bash bootstrap/install-nix.sh --first-uid 31001 --group-gid 31000
 ```
 
-The installer receives `NIX_FIRST_BUILD_UID`, `NIX_BUILD_GROUP_ID`, and
-`NIX_USER_COUNT` from the guide. The group name remains `nixbld`; the guide
-stops if that name or any expected build-user name already exists, as it may
-indicate a partial installation. It also stops when `/nix`, `/etc/nix`, or a
-`nix` command already exists. Investigate or repair an existing install
-instead of reinstalling over it. The guide never deletes users, changes
-existing UIDs/GIDs, or removes Nix files.
+The guide also accepts upstream's own variables, `NIX_FIRST_BUILD_UID`,
+`NIX_BUILD_GROUP_ID` and `NIX_USER_COUNT`; a command-line option wins over a
+variable. They are the way to choose IDs through `./install.sh`, which runs
+the guide itself:
+
+```sh
+NIX_FIRST_BUILD_UID=31001 NIX_BUILD_GROUP_ID=31000 ./install.sh --dry-run
+```
+
+IDs chosen either way are never replaced without asking: with `--yes` or
+`--dry-run` (as `./install.sh` runs the guide) it stops if they are taken;
+run interactively, it lists the conflicts and asks for free IDs, suggesting
+some. Choose them yourself when your organisation reserves ID
+ranges it has not assigned yet. No lookup can see a reservation, so the guide
+would treat those IDs as free.
+
+Besides accounts, the guide treats the subordinate ranges in `/etc/subuid`
+and `/etc/subgid` (handed to users for rootless Podman or Docker) as taken,
+and stops on a line it cannot read rather than guess. Only those files are
+read: ranges a directory such as FreeIPA serves through NSS (`subid:` in
+`/etc/nsswitch.conf`) are not seen, so on such hosts check them with
+`getsubids <user>` and choose IDs outside them.
+
+A `nixbld` group or `nixbld1`, `nixbld2`, ... build users left by an earlier
+install (common after removing `/nix` but not the accounts) are reused at
+their IDs, as upstream does: the plan says so, and the users must follow one
+another from `nixbld1`'s UID. An explicit ID that disagrees with one of them
+stops the guide with the ID to use. Upstream then gives the reused users its
+build-user settings (primary group `nixbld`, no login). The guide still stops
+when `/nix`, `/etc/nix`, or a `nix` command already exists; investigate or
+repair an existing install instead of reinstalling over it. The guide never
+deletes users, changes existing UIDs/GIDs, or removes Nix files.
 
 For macOS, upstream Nix describes a role-user range around 200-400, with 351
 as the present default. The guide searches 351-399 for a free block; a custom
