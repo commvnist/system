@@ -3,7 +3,9 @@
 ## Prerequisites
 
 Install Git before cloning this repository. The guide also needs `curl`,
-`sudo`, `tar`, and `sha256sum` or `shasum`; Linux additionally needs `xz`.
+`sudo`, `tar`, and `sha256sum` or `shasum`; Linux additionally needs `xz`,
+and `zsh` so `./install.sh` can offer it as your login shell (macOS already
+has it).
 Use the host package manager for these tools. Git and Python are installed by
 Home Manager after Nix is ready, but the initial clone needs Git already
 available.
@@ -31,7 +33,9 @@ skip the installer and run `bootstrap/home.sh` as the intended Home Manager
 user; do not reinstall Nix over `/nix`. Keep this repository in the Linux
 filesystem, such as `/home/your-user-name/repos/system`.
 
-Run this from a fresh macOS, Linux, or WSL2 host **as your normal user**:
+`./install.sh` runs this guide when Nix is missing, then continues with the
+rest of the setup. To run the guide on its own from a fresh macOS, Linux, or
+WSL2 host, **as your normal user**:
 
 ```sh
 bash bootstrap/install-nix.sh --dry-run
@@ -132,7 +136,8 @@ On Linux it uses keyed NSS lookups (including directory accounts supported by
 
 ## Validation and recovery
 
-After opening a new shell, run `nix --version`, then
+`./install.sh` continues from here after a Nix install. When running the steps
+by hand, open a new shell, run `nix --version`, then
 `bash bootstrap/home.sh doctor`, `check`, and `switch` in that order. A
 conflict from `check` means an existing path is owned outside Home Manager;
 inspect it and move or unlink it deliberately. See the
@@ -168,6 +173,7 @@ Run the bootstrap checks without activating your home:
 
 ```sh
 bash tests/test_install_nix.sh
+bash tests/test_install.sh
 bash tests/test_home.sh
 nix --extra-experimental-features 'nix-command flakes' flake check --no-update-lock-file "path:$PWD"
 ```

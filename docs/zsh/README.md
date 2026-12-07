@@ -7,8 +7,12 @@ the lock file. `bash bootstrap/home.sh doctor` reports how many plugins are
 present in the home directory.
 
 `.zshenv` adds the Home Manager profile and `~/.local/bin` to PATH for every
-Zsh process, including noninteractive commands launched by an app. Interactive
-keybindings and plugins remain in `.zshrc`.
+Zsh process, including noninteractive commands launched by an app, and loads
+Home Manager's session variables (`EDITOR`, `VISUAL`, and the locale archive
+Nix programs use outside NixOS). Home Manager's own Zsh module stays off, so
+`.zshrc` adds the profile's completion directory itself; every package
+installed through Nix gets tab completion. Interactive keybindings and plugins
+remain in `.zshrc`.
 
 The plugins provide fzf completion tabs, extra command completions, and syntax
 highlighting. Atuin supplies history search at `Ctrl-r` and Up Arrow in both
@@ -23,8 +27,8 @@ upstreams no longer met this repository's active-maintenance rule.
 
 To see individual missing plugin names during shell startup, set
 `ZSH_PLUGIN_DEBUG=1` temporarily.
-To make Zsh your login shell, choose a stable OS-installed path listed in
-`/etc/shells` (typically `/bin/zsh` or `/usr/bin/zsh` on Linux), then run
+`./install.sh` offers this change. To make Zsh your login shell by hand,
+choose a stable OS-installed path listed in `/etc/shells` (typically `/bin/zsh` or `/usr/bin/zsh` on Linux), then run
 `chsh -s /that/path`. Do not use `$(command -v zsh)` here: after activation it
 may point into a Nix profile that changes with Home Manager generations.
 macOS already uses Zsh as its default shell.

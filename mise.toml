@@ -22,15 +22,18 @@ run = "bash bootstrap/home.sh rollback"
 description = "Run shell, clipboard, and Neovim checks after activation"
 run = [
   "bash tests/test_install_nix.sh",
+  "bash tests/test_install.sh",
   "bash tests/test_home.sh",
   "bash tests/test_clipboard.sh",
+  "bash tests/test_pkg.sh",
+  "bash tests/test_zsh.sh",
   "python3 -m unittest discover -s tests -p test_config.py",
 ]
 
 [tasks.lint]
 description = "Lint shell scripts and the GitHub Actions workflow"
 run = [
-  "shellcheck bootstrap/*.sh tests/*.sh clipboard/clipboard-copy",
+  "shellcheck install.sh bin/pkg bootstrap/*.sh tests/*.sh clipboard/clipboard-copy",
   "zsh -n zsh/.zshenv",
   "zsh -n zsh/.zshrc",
   "actionlint .github/workflows/check.yml",

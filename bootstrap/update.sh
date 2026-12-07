@@ -3,16 +3,9 @@
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-if command -v nix >/dev/null 2>&1; then
-  nix_bin=$(command -v nix)
-elif [[ -x /nix/var/nix/profiles/default/bin/nix ]]; then
-  nix_bin=/nix/var/nix/profiles/default/bin/nix
-elif [[ -x "$HOME/.nix-profile/bin/nix" ]]; then
-  nix_bin=$HOME/.nix-profile/bin/nix
-else
-  printf 'Error: Nix is required to update flake inputs.\n' >&2
-  exit 1
-fi
+# shellcheck source=bootstrap/lib.sh
+source "$repo_root/bootstrap/lib.sh"
+find_nix
 
 cd "$repo_root"
 "$nix_bin" --extra-experimental-features 'nix-command flakes' flake update "$@"

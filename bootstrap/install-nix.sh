@@ -385,7 +385,7 @@ install_nix() {
     ((${#conflicts[@]} == 0)) || fail 'account IDs changed during download; run the guide again'
   fi
   run_upstream_installer "$installer"
-  printf 'Installer finished. Open a new shell, then run: nix --version\n'
+  printf 'Installer finished. ./install.sh continues by itself; when running this guide alone, open a new shell, then run: nix --version\n'
 }
 
 run_upstream_installer() {
