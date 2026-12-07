@@ -59,7 +59,9 @@ assert_status() {
 }
 run_home() {
   status=0
+  # Pin the XDG directories too: CI runners set them, and home.sh reads them.
   output=$(env HOME="$test_home" PATH="$mock_bin:$PATH" \
+    XDG_CONFIG_HOME="$test_home/.config" XDG_STATE_HOME="$test_home/.local/state" \
     MOCK_ACTIVATION="$activation" MOCK_HM_PATH="$hm_path" \
     MOCK_HM_LOG="$test_dir/hm.log" \
     bash "$repo_root/bootstrap/home.sh" "$1" 2>&1) || status=$?
