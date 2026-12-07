@@ -33,21 +33,30 @@ cd ~/repos/system
 ./install.sh
 ```
 
-`install.sh` runs these steps, skipping any that are already done, so it is
-safe to run again after fixing a problem:
+`install.sh` first works out what is not set up yet, shows it as one plan,
+and asks once; `./install.sh --yes` skips the question. Steps that are already
+done are left out, so running it again is safe and, once everything is set
+up, changes nothing:
 
 1. **Nix:** if Nix is missing, the [guided installer](bootstrap/install-nix.sh)
-   prints its plan, checks build-account IDs, and asks before it changes the
-   host. The new Nix is loaded into the same process; no new shell is needed.
-2. **Configuration:** builds the pinned Home Manager configuration, stops if
-   an existing file would be replaced, then activates it.
+   works out its account plan first (build users, and free IDs if the
+   defaults are taken) and shows it in the plan; after you confirm, it runs
+   the pinned upstream installer with exactly those settings, which asks for
+   your administrator password. The new Nix is loaded into the same process; no new shell is
+   needed.
+2. **Configuration:** builds the pinned Home Manager configuration and
+   activates it, unless that exact build is already active. A file, directory
+   or foreign link where a managed file goes is moved to `<path>.pre-system`
+   (`.pre-system.1` and so on if that exists), listed in the plan, and logged
+   in `~/.local/state/system/backups.log`; if activation fails, it is moved
+   back.
 3. **Project tasks:** trusts this checkout's `mise.toml`.
 4. **Login shell:** if your login shell is not Zsh, or is a Zsh inside Nix,
-   offers to switch to the OS-installed Zsh listed in `/etc/shells` (never
-   the Nix one, which a later switch could remove).
+   changes it to the OS-installed Zsh listed in `/etc/shells` (never the Nix
+   one, which a later switch could remove).
 
-`./install.sh --dry-run` shows the Nix install plan, or builds and previews the
-configuration, without changing anything. See the
+`./install.sh --dry-run` shows the plan (and the Nix install plan when Nix is
+missing) without changing anything. See the
 [installation notes](docs/nix/README.md) for macOS and WSL2 details.
 
 ## Adding packages

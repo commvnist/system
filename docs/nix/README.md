@@ -43,7 +43,9 @@ bash bootstrap/install-nix.sh
 ```
 
 The first command checks existing accounts and prints the proposed install.
-The second command asks before downloading the Nix 2.35.2 release script from
+The second command asks before downloading (`--yes` skips that question and
+takes the suggested free IDs when the defaults are taken; `./install.sh`
+passes it after its own confirmation) the Nix 2.35.2 release script from
 `https://releases.nixos.org/nix/nix-2.35.2/install`. The wrapper compares its
 SHA-256 with the pinned value before execution. The upstream installer requests
 `sudo` and shows its own changes before applying them. The guide does not install

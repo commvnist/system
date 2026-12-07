@@ -280,4 +280,91 @@ output=$(
 assert_status "$status" 1 "$output"
 assert_contains "$output" 'installer SHA-256 mismatch'
 
-printf 'Guided Nix installer tests passed (19 scenarios).\n'
+# --yes takes the suggested free IDs without a terminal.
+status=0
+output=$(
+  (
+    platform=Linux mode=multi systemd=1 user_prefix=nixbld assume_yes=1 ids_supplied=0
+    first_uid=30001 group_gid=30000 user_count=32
+    lookup_account() { [[ "$1:$2" == group:30000 ]] && { printf 'othergroup\n'; return 0; }; return 1; }
+    choose_ids < /dev/null
+    print_plan
+  ) 2>&1
+) || status=$?
+assert_status "$status" 0 "$output"
+assert_contains "$output" 'Using the suggested free IDs: first UID 30001, group GID 30001'
+assert_contains "$output" 'Build group: nixbld (GID 30001)'
+
+# A dry run with --yes resolves the same IDs and prints the options that
+# reproduce the plan.
+status=0
+output=$(
+  (
+    platform=Linux mode=multi systemd=1 user_prefix=nixbld assume_yes=1 ids_supplied=0 dry_run=1
+    first_uid=30001 group_gid=30000 user_count=32
+    lookup_account() { [[ "$1:$2" == group:30000 ]] && { printf 'othergroup\n'; return 0; }; return 1; }
+    choose_ids < /dev/null
+    print_plan
+    print_install_options
+  ) 2>&1
+) || status=$?
+assert_status "$status" 0 "$output"
+assert_contains "$output" 'Install options: --mode multi --first-uid 30001 --group-gid 30001 --user-count 32'
+output=$( (mode=single; print_install_options) )
+assert_contains "$output" 'Install options: --mode single'
+
+# The guide's own dry run, as ./install.sh calls it, ends with that line.
+status=0
+output=$(
+  (
+    detect_platform() { platform=Linux systemd=1 user_prefix=nixbld mode=multi first_uid=30001 group_gid=30000; }
+    check_fresh_host() { :; }
+    check_prerequisites() { :; }
+    lookup_account() { [[ "$1:$2" == group:30000 ]] && { printf 'othergroup\n'; return 0; }; return 1; }
+    load_accounts() { :; }
+    main --dry-run --yes < /dev/null
+  ) 2>&1
+) || status=$?
+assert_status "$status" 0 "$output"
+[[ "$output" == *$'\nInstall options: --mode multi --first-uid 30001 --group-gid 30001 --user-count 32' ]] ||
+  { printf 'dry run did not end with its options:\n%s\n' "$output" >&2; exit 1; }
+
+# --yes never replaces IDs the user chose explicitly.
+status=0
+output=$(
+  (
+    platform=Linux mode=multi systemd=1 user_prefix=nixbld assume_yes=1 ids_supplied=1
+    first_uid=30001 group_gid=30000 user_count=32
+    lookup_account() { [[ "$1:$2" == group:30000 ]] && { printf 'othergroup\n'; return 0; }; return 1; }
+    choose_ids < /dev/null
+  ) 2>&1
+) || status=$?
+assert_status "$status" 1 "$output"
+assert_contains "$output" 'the IDs given on the command line are taken'
+
+# --yes runs the verified installer without the typed confirmation; without
+# it, no terminal means no install.
+for yes in 1 0; do
+  status=0
+  output=$(
+    (
+      platform=Linux mode=single assume_yes=$yes temp_dir=$(mktemp -d)
+      trap 'rm -rf "$temp_dir"' EXIT
+      id() { printf '1000\n'; }
+      curl() { printf '#!/bin/sh\n' > "${@: -1}"; }
+      verify_installer() { :; }
+      check_fresh_host() { :; }
+      run_upstream_installer() { printf 'upstream installer ran\n'; }
+      install_nix < /dev/null
+    ) 2>&1
+  ) || status=$?
+  if [[ "$yes" == 1 ]]; then
+    assert_status "$status" 0 "$output"
+    assert_contains "$output" 'upstream installer ran'
+  else
+    assert_status "$status" 1 "$output"
+    assert_contains "$output" 'requires an interactive terminal or --yes'
+  fi
+done
+
+printf 'Guided Nix installer tests passed (26 scenarios).\n'
