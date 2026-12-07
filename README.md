@@ -39,11 +39,14 @@ done are left out, so running it again is safe and, once everything is set
 up, changes nothing:
 
 1. **Nix:** if Nix is missing, the [guided installer](bootstrap/install-nix.sh)
-   works out its account plan first (build users, and free IDs if the
-   defaults are taken) and shows it in the plan; after you confirm, it runs
-   the pinned upstream installer with exactly those settings, which asks for
-   your administrator password. The new Nix is loaded into the same process; no new shell is
-   needed.
+   works out its account plan first (build users, free IDs if the defaults
+   are taken by an account or a rootless-container range, and any `nixbld`
+   accounts an earlier install left, which it reuses) and shows it in the
+   plan; after you confirm, it runs the pinned upstream installer with
+   exactly those settings, which asks for your administrator password. The
+   new Nix is loaded into the same process; no new shell is needed. Where
+   your organisation reserves ID ranges, choose the IDs yourself, for example
+   `NIX_FIRST_BUILD_UID=31001 NIX_BUILD_GROUP_ID=31000 ./install.sh`.
 2. **Configuration:** builds the pinned Home Manager configuration and
    activates it, unless that exact build is already active. A file, directory
    or foreign link where a managed file goes is moved to `<path>.pre-system`

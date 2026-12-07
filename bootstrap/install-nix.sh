@@ -10,11 +10,24 @@ INSTALLER_SHA256=9adda97297d9e8ab360df95c729eabff4f4f93d6db091953c3a68f29e3fb130
 mode=auto
 dry_run=0
 assume_yes=0
-first_uid=
-group_gid=
-user_count=32
+# Upstream's own variables choose the IDs too, so ./install.sh users can set
+# them; a command-line option wins over the variable.
+first_uid=${NIX_FIRST_BUILD_UID:-}
+group_gid=${NIX_BUILD_GROUP_ID:-}
+user_count=${NIX_USER_COUNT:-32}
+first_uid_option=
+group_gid_option=
 ids_supplied=0
+[[ -z "${NIX_FIRST_BUILD_UID:-}${NIX_BUILD_GROUP_ID:-}${NIX_USER_COUNT:-}" ]] || ids_supplied=1
+# Build accounts left by an earlier install that this plan keeps; their IDs
+# are fixed, so they are never replaced by suggested ones.
+reused_group=0
+reused_users=0
 selinux_enforce_file=/sys/fs/selinux/enforce
+# Ranges handed to users for rootless containers; an ID inside one is taken
+# even though no account owns it.
+subuid_file=/etc/subuid
+subgid_file=/etc/subgid
 temp_dir=
 users_file=
 groups_file=
@@ -35,6 +48,9 @@ Options:
   --first-uid NUMBER         First Nix build user UID (multi-user only).
   --group-gid NUMBER         nixbld group GID (multi-user only).
   --user-count NUMBER        Build users, 1-64 (default: 32).
+                             These three can also be set with upstream's
+                             NIX_FIRST_BUILD_UID, NIX_BUILD_GROUP_ID and
+                             NIX_USER_COUNT; options win over variables.
   --dry-run                  Check the host and print the plan; install nothing.
   --yes                      Do not ask: accept suggested free IDs and run the
                              installer. With --dry-run, resolve those IDs and
@@ -43,9 +59,13 @@ Options:
                              and then passes back with --yes.
   -h, --help                 Show this help.
 
-Run as your normal user. The wrapper inspects accounts, offers replacement IDs
-when defaults collide, and asks for confirmation before downloading and running
-the upstream Nix installer. It never deletes or renumbers existing accounts.
+Run as your normal user. The wrapper inspects accounts and subordinate ID
+ranges (/etc/subuid, /etc/subgid), offers replacement IDs when defaults
+collide, and asks for confirmation before downloading and running the upstream
+Nix installer. A nixbld group or build users left by an earlier install are
+reused at their IDs. It never deletes or renumbers existing accounts. IDs your
+organisation reserves but has not assigned yet cannot be seen: pass free ones
+explicitly.
 EOF
 }
 
@@ -70,6 +90,9 @@ parse_args() {
     esac
   done
   case "$mode" in auto|multi|single) ;; *) fail "invalid mode: $mode" ;; esac
+  # The IDs chosen explicitly, before defaults fill the rest in.
+  first_uid_option=$first_uid
+  group_gid_option=$group_gid
 }
 
 check_number() {
@@ -111,7 +134,7 @@ detect_platform() {
   select_install_mode
 
   [[ "$mode" != single || "$ids_supplied" == 0 ]] ||
-    fail 'UID/GID options apply only to --mode multi'
+    fail 'UID/GID options and NIX_FIRST_BUILD_UID, NIX_BUILD_GROUP_ID or NIX_USER_COUNT apply only to --mode multi'
 
   [[ -n "$first_uid" ]] || first_uid=$default_first_uid
   [[ -n "$group_gid" ]] || group_gid=$default_group_gid
@@ -215,37 +238,129 @@ lookup_account() {
   printf '%s\n' "$owner"
 }
 
-check_reserved_names() {
-  local owner status i
-  if owner=$(lookup_account group nixbld); then
-    fail "group nixbld already exists ($owner); this may be a partial Nix install"
+# Print the numeric ID of a named account: returns 0 when it exists, 1 when
+# it does not, 2 on account-service failure.
+account_id() {
+  local kind=$1 name=$2 entry status file id
+  if [[ "$platform" == Linux ]]; then
+    if entry=$(getent "$kind" "$name"); then
+      id=$(printf '%s\n' "$entry" | cut -d: -f3)
+    else
+      status=$?
+      [[ "$status" == 2 ]] && return 1
+      return 2
+    fi
+  else
+    if [[ "$kind" == passwd ]]; then file=$users_file; else file=$groups_file; fi
+    id=$(awk -v key="$name" '$1 == key { print $NF; exit }' "$file") || return 2
+    [[ -n "$id" ]] || return 1
+  fi
+  case "$id" in ''|*[!0-9]*) return 2 ;; esac
+  printf '%s\n' "$id"
+}
+
+# Print who holds a subordinate range containing an ID (Linux only): returns
+# 0 when one does, 1 when none does or there is no such file, and 2 (with the
+# reason on stderr) for a file or line it cannot read, since guessing could
+# hand out an ID already in use. Callers run it in $(...), where fail would
+# only end the subshell, so the caller stops on status 2.
+subordinate_owner() {
+  local kind=$1 id=$2 file label status owner
+  [[ "$platform" == Linux ]] || return 1
+  if [[ "$kind" == passwd ]]; then file=$subuid_file label=UID; else file=$subgid_file label=GID; fi
+  [[ -e "$file" ]] || return 1
+  [[ -r "$file" ]] || { printf 'Error: could not read %s to check subordinate %ss\n' "$file" "$label" >&2; return 2; }
+  owner=$(awk -F: -v id="$id" -v label="$label" -v file="$file" '
+    /^[[:space:]]*(#|$)/ { next }
+    NF != 3 || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/ { bad = NR; exit }
+    id + 0 >= $2 + 0 && id + 0 < $2 + $3 {
+      printf "%s'"'"'s subordinate %s range %d-%d (%s)\n", $1, label, $2, $2 + $3 - 1, file
+      found = 1
+      exit
+    }
+    END { if (bad) exit 3; if (!found) exit 1 }
+  ' "$file") && { printf '%s\n' "$owner"; return 0; }
+  status=$?
+  [[ "$status" == 1 ]] && return 1
+  printf 'Error: could not read %s: expected name:start:count on every line\n' "$file" >&2
+  return 2
+}
+
+# Describe what holds an ID: an account, or a subordinate range. Returns 0
+# when taken, 1 when free, 2 on account-service failure. An ID held by the
+# build account this plan reuses for it counts as free.
+id_owner() {
+  local kind=$1 id=$2 expected=$3 owner status
+  if owner=$(lookup_account "$kind" "$id"); then
+    [[ -n "$expected" && "$owner" == "$expected" ]] ||
+      { if [[ "$kind" == passwd ]]; then printf 'user %s\n' "$owner"; else printf 'group %s\n' "$owner"; fi; return 0; }
   else
     status=$?
-    [[ "$status" == 1 ]] || fail 'could not query the nixbld group name'
+    [[ "$status" == 1 ]] || return 2
+  fi
+  subordinate_owner "$kind" "$id"
+}
+
+# Reuse the nixbld group and build users an earlier install left behind, as
+# upstream does: the group at its GID, the users at the UIDs they already
+# have, which must follow one another from nixbld1. Missing users are created
+# by upstream in the same sequence. IDs chosen explicitly must agree.
+adopt_existing_accounts() {
+  local id status i start found_start='' found_user=''
+  if id=$(account_id group nixbld); then
+    if [[ -n "$group_gid_option" && "$group_gid_option" != "$id" ]]; then
+      fail "group nixbld already exists with GID $id, not $group_gid_option; use --group-gid $id or leave it out"
+    fi
+    ((id >= 200 && id <= 60000)) ||
+      fail "group nixbld already exists with GID $id, outside 200-60000; fix or remove it first"
+    group_gid=$id
+    reused_group=1
+    printf 'Reusing the existing group nixbld (GID %s).\n' "$id"
+  else
+    status=$?
+    [[ "$status" == 1 ]] || fail 'could not query the nixbld group'
   fi
   for ((i=1; i<=user_count; i++)); do
-    if owner=$(lookup_account passwd "${user_prefix}${i}"); then
-      fail "user ${user_prefix}${i} already exists; this may be a partial Nix install"
+    if id=$(account_id passwd "${user_prefix}${i}"); then
+      start=$((id - i + 1))
+      if [[ -z "$found_start" ]]; then
+        found_start=$start found_user=${user_prefix}${i}
+      elif [[ "$start" != "$found_start" ]]; then
+        fail "existing build users are not numbered in one sequence: $found_user implies first UID $found_start, ${user_prefix}${i} (UID $id) implies $start; fix or remove them first"
+      fi
     else
       status=$?
       [[ "$status" == 1 ]] || fail "could not query user ${user_prefix}${i}"
     fi
   done
+  [[ -n "$found_start" ]] || return 0
+  ((found_start >= 200 && found_start + user_count - 1 <= 60000)) ||
+    fail "existing build user $found_user implies UIDs $found_start-$((found_start + user_count - 1)), outside 200-60000; fix or remove it first"
+  if [[ -n "$first_uid_option" && "$first_uid_option" != "$found_start" ]]; then
+    fail "existing build users start at UID $found_start, not $first_uid_option; use --first-uid $found_start or leave it out"
+  fi
+  first_uid=$found_start
+  reused_users=1
+  printf 'Reusing the existing build users from UID %s; upstream gives them its build-user settings.\n' "$found_start"
 }
 
 check_ids() {
   local uid owner status i
   conflicts=()
-  if owner=$(lookup_account group "$group_gid"); then
-    conflicts+=("GID $group_gid belongs to group $owner")
+  gid_taken=0
+  uid_taken=0
+  if owner=$(id_owner group "$group_gid" nixbld); then
+    conflicts+=("GID $group_gid belongs to $owner")
+    gid_taken=1
   else
     status=$?
     [[ "$status" == 1 ]] || fail "could not query GID $group_gid"
   fi
   for ((i=0; i<user_count; i++)); do
     uid=$((first_uid + i))
-    if owner=$(lookup_account passwd "$uid"); then
-      conflicts+=("UID $uid belongs to user $owner")
+    if owner=$(id_owner passwd "$uid" "${user_prefix}$((i + 1))"); then
+      conflicts+=("UID $uid belongs to $owner")
+      uid_taken=1
     else
       status=$?
       [[ "$status" == 1 ]] || fail "could not query UID $uid"
@@ -265,7 +380,7 @@ suggest_ids() {
   while ((candidate + user_count - 1 <= limit)); do
     free=1
     for ((i=0; i<user_count; i++)); do
-      if owner=$(lookup_account passwd "$((candidate+i))"); then
+      if owner=$(id_owner passwd "$((candidate+i))" ''); then
         free=0
         candidate=$((candidate + i + 1))
         break
@@ -287,7 +402,7 @@ suggest_ids() {
     ((limit > 60000)) && limit=60000
   fi
   for ((candidate=group_gid; candidate<=limit; candidate++)); do
-    if owner=$(lookup_account group "$candidate"); then
+    if owner=$(id_owner group "$candidate" ''); then
       continue
     else
       status=$?
@@ -296,13 +411,23 @@ suggest_ids() {
       break
     fi
   done
+  # Reused accounts keep their IDs; only the other part may move.
+  ((reused_users)) && suggested_first_uid=$first_uid
+  ((reused_group)) && suggested_group_gid=$group_gid
+  return 0
+}
+
+# Check the IDs as given (options, NIX_* variables or defaults) before any
+# lookup uses them: bash evaluates arithmetic operands as expressions, so an
+# unchecked value could fail obscurely or run text as code.
+check_id_inputs() {
+  check_number 'first UID' "$first_uid" 200 60000
+  check_number 'group GID' "$group_gid" 200 60000
+  check_number 'user count' "$user_count" 1 64
 }
 
 choose_ids() {
   local line response
-  check_number 'first UID' "$first_uid" 200 60000
-  check_number 'group GID' "$group_gid" 200 60000
-  check_number 'user count' "$user_count" 1 64
   while :; do
     ((first_uid + user_count - 1 <= 60000)) || fail 'the final build UID must be at most 60000'
     check_ids
@@ -315,10 +440,13 @@ choose_ids() {
     fi
     printf 'Account conflicts for this plan:\n' >&2
     for line in "${conflicts[@]}"; do printf '  - %s\n' "$line" >&2; done
+    if ((reused_group && gid_taken)) || ((reused_users && uid_taken)); then
+      fail 'the reused nixbld accounts overlap IDs listed above; resolve that by hand, then run the guide again'
+    fi
     suggest_ids
     if [[ "$assume_yes" == 1 ]]; then
       if [[ "$ids_supplied" == 1 ]]; then
-        fail 'the IDs given on the command line are taken; choose free ones (see the conflicts above)'
+        fail 'the IDs given on the command line or in NIX_* variables are taken; choose free ones (see the conflicts above)'
       fi
       if [[ -z "$suggested_first_uid" || -z "$suggested_group_gid" ]]; then
         fail 'no free IDs found in the search range; choose IDs manually with CLI options or reduce --user-count'
@@ -342,10 +470,18 @@ choose_ids() {
     fi
     [[ -t 0 ]] || fail 'conflicts require an interactive terminal or explicit free IDs'
     printf 'Suggested first UID: %s; suggested group GID: %s\n' "$suggested_first_uid" "$suggested_group_gid"
-    read -r -p "First build UID [$suggested_first_uid]: " response || fail 'input ended'
-    first_uid=${response:-$suggested_first_uid}
-    read -r -p "Build group GID [$suggested_group_gid]: " response || fail 'input ended'
-    group_gid=${response:-$suggested_group_gid}
+    if ((reused_users)); then
+      first_uid=$suggested_first_uid
+    else
+      read -r -p "First build UID [$suggested_first_uid]: " response || fail 'input ended'
+      first_uid=${response:-$suggested_first_uid}
+    fi
+    if ((reused_group)); then
+      group_gid=$suggested_group_gid
+    else
+      read -r -p "Build group GID [$suggested_group_gid]: " response || fail 'input ended'
+      group_gid=${response:-$suggested_group_gid}
+    fi
     check_number 'first UID' "$first_uid" 200 60000
     check_number 'group GID' "$group_gid" 200 60000
   done
@@ -412,7 +548,6 @@ install_nix() {
   check_fresh_host
   if [[ "$mode" == multi ]]; then
     load_accounts
-    check_reserved_names
     check_ids
     ((${#conflicts[@]} == 0)) || fail 'account IDs changed during download; run the guide again'
   fi
@@ -439,8 +574,9 @@ main() {
   temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/nix-guide.XXXXXX") || fail 'could not create temporary directory'
   trap cleanup EXIT
   if [[ "$mode" == multi ]]; then
+    check_id_inputs
     load_accounts
-    check_reserved_names
+    adopt_existing_accounts
     choose_ids
   fi
   print_plan
